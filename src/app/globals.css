@@ -223,6 +223,29 @@ body {
   cursor: wait;
 }
 
+.buy-link {
+  background: transparent;
+  color: var(--foam);
+  border: 1px solid rgba(212, 176, 122, 0.55);
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.buy-link:hover {
+  background: rgba(212, 176, 122, 0.16);
+  border-color: var(--champagne);
+  color: var(--champagne);
+  transform: translateY(-1px);
+}
+
+.buy-link:focus-visible {
+  outline: 2px solid var(--champagne);
+  outline-offset: 3px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .atmosphere__wash,
   .atmosphere__ribbons,

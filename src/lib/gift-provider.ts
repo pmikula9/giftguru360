@@ -1,3 +1,4 @@
+import { resolveBuyLink } from "./buy-links";
 import { matchSampleCatalog } from "./match-gifts";
 import { parseGiftQuery } from "./parse-query";
 import type { GiftSearchProvider, GiftSearchResult } from "./types";
@@ -35,7 +36,7 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
           {
             role: "system",
             content:
-              'Return JSON: {"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100}]}. Give 4-6 concrete gift ideas with approximate USD prices.',
+              'Return JSON: {"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store"}]}. Give 4-6 concrete gift ideas with approximate USD prices. For each idea, url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.) where someone can buy that gift. Prefer specific product pages you are confident exist; if unsure of an exact SKU page, use a well-formed retailer search URL for that product name (e.g. https://www.amazon.com/s?k=...). Never invent fake or placeholder URLs. Include storeName as the retailer brand.',
           },
           {
             role: "user",
@@ -57,20 +58,39 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
     if (!content) return null;
 
     const json = JSON.parse(content) as {
-      ideas?: GiftSearchResult["ideas"];
+      ideas?: Array<{
+        id?: string;
+        name?: string;
+        whyItFits?: string;
+        priceApprox?: number;
+        category?: string;
+        matchScore?: number;
+        url?: string;
+        storeName?: string;
+      }>;
     };
 
     if (!Array.isArray(json.ideas) || json.ideas.length === 0) return null;
 
     return {
-      ideas: json.ideas.slice(0, 6).map((idea, index) => ({
-        id: idea.id || `ai-${index}`,
-        name: idea.name,
-        whyItFits: idea.whyItFits,
-        priceApprox: Number(idea.priceApprox) || 0,
-        category: idea.category || "Gift",
-        matchScore: Number(idea.matchScore) || 80 - index,
-      })),
+      ideas: json.ideas.slice(0, 6).map((idea, index) => {
+        const name = idea.name || `Gift idea ${index + 1}`;
+        const buy = resolveBuyLink({
+          name,
+          url: idea.url,
+          storeName: idea.storeName,
+        });
+        return {
+          id: idea.id || `ai-${index}`,
+          name,
+          whyItFits: idea.whyItFits || "A thoughtful match for this request.",
+          priceApprox: Number(idea.priceApprox) || 0,
+          category: idea.category || "Gift",
+          matchScore: Number(idea.matchScore) || 80 - index,
+          url: buy.url,
+          storeName: buy.storeName,
+        };
+      }),
       parsed,
       provider: "ai",
     };

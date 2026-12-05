@@ -15,7 +15,7 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 
 1. Your words are parsed for occasion, recipient, budget, and likes.
 2. A curated sample catalog is scored and ranked — no API keys needed.
-3. Results show name, why it fits, and approximate price.
+3. Results show name, why it fits, approximate price, and a **Buy** link to a real retailer page (opens in a new tab).
 
 ## Plug in a real AI later
 

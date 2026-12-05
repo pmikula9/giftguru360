@@ -236,6 +236,15 @@ export function GiftSearch() {
                   <p className="mt-3 text-[0.98rem] leading-relaxed text-text-muted">
                     {idea.whyItFits}
                   </p>
+                  <a
+                    href={idea.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="buy-link mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
+                  >
+                    Buy at {idea.storeName}
+                    <span aria-hidden="true">↗</span>
+                  </a>
                 </li>
               ))}
             </ul>
