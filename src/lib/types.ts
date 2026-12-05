@@ -11,6 +11,8 @@ export type GiftIdea = {
   url: string;
   /** Display name for the store (e.g. Nordstrom, Amazon). */
   storeName: string;
+  /** HTTPS product photo URL when available. */
+  imageUrl?: string;
 };
 
 export type ParsedGiftQuery = {
@@ -30,6 +32,8 @@ export type GiftResultIdea = {
   matchScore: number;
   url: string;
   storeName: string;
+  /** Sanitized HTTPS product photo, or null when missing/invalid. */
+  imageUrl: string | null;
 };
 
 export type GiftSearchResult = {

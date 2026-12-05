@@ -1,5 +1,6 @@
 import { resolveBuyLink } from "./buy-links";
 import { GIFT_CATALOG } from "./catalog";
+import { sanitizeImageUrl } from "./image-urls";
 import type { GiftIdea, GiftSearchResult, ParsedGiftQuery } from "./types";
 
 function tokenize(text: string): string[] {
@@ -119,6 +120,7 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
       matchScore,
       url: buy.url,
       storeName: buy.storeName,
+      imageUrl: sanitizeImageUrl(gift.imageUrl),
     };
   })
     .filter((g) => g.matchScore >= 0)
