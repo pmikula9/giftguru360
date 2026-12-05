@@ -1,0 +1,28 @@
+# GiftGuru360
+
+Natural-language gift ideas for phones and laptops. Type who you’re shopping for, and get concrete suggestions with a short reason and approximate price.
+
+## Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
+
+## How search works (V1)
+
+1. Your words are parsed for occasion, recipient, budget, and likes.
+2. A curated sample catalog is scored and ranked — no API keys needed.
+3. Results show name, why it fits, and approximate price.
+
+## Plug in a real AI later
+
+Set these server-side secrets (never put them in browser code):
+
+- `GIFTGURU_AI_API_KEY` — required to leave sample mode
+- `GIFTGURU_AI_BASE_URL` — optional, defaults to OpenAI-compatible `/v1`
+- `GIFTGURU_AI_MODEL` — optional model name
+
+The swap lives in `src/lib/gift-provider.ts`. If the AI call fails or the key is missing, the sample matcher still runs.

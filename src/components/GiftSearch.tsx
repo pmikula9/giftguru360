@@ -1,0 +1,257 @@
+"use client";
+
+import { FormEvent, useId, useState } from "react";
+import type { GiftSearchResult } from "@/lib/types";
+
+const EXAMPLE =
+  "a christmas gift for my wife that is less than $900, she likes cashmere, china, european fashion";
+
+function formatPrice(value: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+export function GiftSearch() {
+  const inputId = useId();
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<GiftSearchResult | null>(null);
+
+  async function runSearch(nextQuery: string) {
+    const trimmed = nextQuery.trim();
+    if (!trimmed) {
+      setError("Tell me a little about who you’re shopping for.");
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/gifts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: trimmed }),
+      });
+      const data = (await response.json()) as GiftSearchResult & { error?: string };
+
+      if (!response.ok) {
+        setResult(null);
+        setError(data.error || "Couldn’t find gifts right now.");
+        return;
+      }
+
+      setResult(data);
+      requestAnimationFrame(() => {
+        document.getElementById("gift-results")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
+    } catch {
+      setResult(null);
+      setError("Network hiccup — please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runSearch(query);
+  }
+
+  return (
+    <>
+      <section className="relative isolate flex min-h-[100svh] flex-col overflow-hidden">
+        <div className="atmosphere" aria-hidden="true">
+          <div className="atmosphere__wash" />
+          <div className="atmosphere__ribbons" />
+          <div className="atmosphere__glow" />
+          <div className="atmosphere__grain" />
+          <svg
+            className="absolute bottom-[-8%] right-[-6%] h-[62%] w-[68%] opacity-35"
+            viewBox="0 0 640 640"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <rect
+              x="170"
+              y="210"
+              width="300"
+              height="260"
+              rx="28"
+              stroke="rgba(212,176,122,0.55)"
+              strokeWidth="2"
+              fill="rgba(20,48,40,0.35)"
+            />
+            <path
+              d="M170 320h300M320 210v260"
+              stroke="rgba(242,246,243,0.35)"
+              strokeWidth="10"
+              strokeLinecap="round"
+            />
+            <path
+              d="M292 210c18-46 58-46 76 0"
+              stroke="rgba(212,176,122,0.7)"
+              strokeWidth="8"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <circle cx="450" cy="170" r="54" fill="rgba(111,155,134,0.18)" />
+            <circle cx="180" cy="430" r="36" fill="rgba(212,176,122,0.12)" />
+          </svg>
+        </div>
+
+        <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-6 sm:px-8">
+          <p className="font-[family-name:var(--font-fraunces)] text-sm tracking-[0.18em] text-champagne uppercase">
+            giftguru360.com
+          </p>
+        </header>
+
+        <div className="relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-5 pb-16 pt-10 sm:px-8">
+          <p className="rise font-[family-name:var(--font-fraunces)] text-[clamp(2.75rem,9vw,5.5rem)] leading-[0.92] tracking-[-0.03em] text-foam">
+            GiftGuru360
+          </p>
+          <h1 className="rise rise-delay-1 mt-5 max-w-xl font-[family-name:var(--font-fraunces)] text-[clamp(1.45rem,3.6vw,2.15rem)] leading-snug text-foam">
+            Describe the person. We’ll suggest the gift.
+          </h1>
+          <p className="rise rise-delay-2 mt-4 max-w-lg text-base leading-relaxed text-text-muted sm:text-lg">
+            Type who it’s for, the occasion, a budget, and what they love — in everyday
+            language.
+          </p>
+
+          <form
+            onSubmit={onSubmit}
+            className="rise rise-delay-3 search-shell mt-9 rounded-[1.4rem] p-3 sm:p-4"
+          >
+            <label htmlFor={inputId} className="sr-only">
+              Gift request
+            </label>
+            <textarea
+              id={inputId}
+              name="query"
+              rows={3}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={EXAMPLE}
+              className="w-full resize-none bg-transparent px-3 py-2 text-base leading-relaxed text-foam outline-none placeholder:text-text-muted/70 sm:text-[1.05rem]"
+            />
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <button
+                type="button"
+                className="text-left text-sm text-sage underline-offset-4 hover:text-champagne hover:underline"
+                onClick={() => {
+                  setQuery(EXAMPLE);
+                }}
+              >
+                Try an example
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="cta-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-base"
+              >
+                {loading ? "Finding ideas…" : "Find gift ideas"}
+              </button>
+            </div>
+          </form>
+
+          {error ? (
+            <p className="fade mt-4 text-sm text-[color:var(--danger)]" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      {result ? (
+        <section
+          id="gift-results"
+          className="relative border-t border-white/10 bg-[linear-gradient(180deg,#0d221a_0%,#0b1c16_100%)] px-5 py-14 sm:px-8"
+          aria-live="polite"
+        >
+          <div className="mx-auto max-w-5xl">
+            <div className="fade flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-sm tracking-[0.16em] text-champagne uppercase">
+                  Gift ideas
+                </p>
+                <h2 className="mt-2 font-[family-name:var(--font-fraunces)] text-3xl text-foam sm:text-4xl">
+                  {result.ideas.length
+                    ? `${result.ideas.length} ideas that fit`
+                    : "No strong matches yet"}
+                </h2>
+              </div>
+              <p className="max-w-sm text-sm text-text-muted">
+                {result.provider === "sample"
+                  ? "Matched from our sample catalog (works without API keys)."
+                  : "Matched with your connected AI provider."}
+              </p>
+            </div>
+
+            {(result.parsed.occasion ||
+              result.parsed.recipient ||
+              result.parsed.budgetMax ||
+              result.parsed.likes.length > 0) && (
+              <p className="fade mt-5 text-sm text-mist">
+                Heard:{" "}
+                {[
+                  result.parsed.occasion,
+                  result.parsed.recipient ? `for ${result.parsed.recipient}` : null,
+                  result.parsed.budgetMax
+                    ? `under ${formatPrice(result.parsed.budgetMax)}`
+                    : null,
+                  result.parsed.likes.length
+                    ? `likes ${result.parsed.likes.slice(0, 4).join(", ")}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            )}
+
+            <ul className="mt-8 grid list-none gap-4 p-0 sm:grid-cols-2">
+              {result.ideas.map((idea, index) => (
+                <li
+                  key={idea.id}
+                  className="result-card fade p-5 sm:p-6"
+                  style={{ animationDelay: `${0.08 * index}s` }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="text-xs tracking-[0.14em] text-sage uppercase">
+                      {idea.category}
+                    </p>
+                    <p className="shrink-0 font-medium text-champagne">
+                      ~{formatPrice(idea.priceApprox)}
+                    </p>
+                  </div>
+                  <h3 className="mt-3 font-[family-name:var(--font-fraunces)] text-2xl leading-snug text-foam">
+                    {idea.name}
+                  </h3>
+                  <p className="mt-3 text-[0.98rem] leading-relaxed text-text-muted">
+                    {idea.whyItFits}
+                  </p>
+                </li>
+              ))}
+            </ul>
+
+            {!result.ideas.length ? (
+              <p className="mt-6 text-text-muted">
+                Try adding an occasion, who it’s for, a budget, or a few likes.
+              </p>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      <footer className="border-t border-white/10 px-5 py-8 text-center text-sm text-text-muted sm:px-8">
+        GiftGuru360 · thoughtful ideas from plain-language requests
+      </footer>
+    </>
+  );
+}
