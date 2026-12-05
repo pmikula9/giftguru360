@@ -55,14 +55,25 @@ function scoreGift(gift: GiftIdea, parsed: ParsedGiftQuery): number {
     score += 12;
   }
 
+  // Distinctive taste words should outweigh broad "fashion"/"european" alone.
+  const distinctive = ["cashmere", "china", "porcelain", "silk", "perfume", "golf"];
+  for (const word of distinctive) {
+    if (parsed.likes.some((like) => like.includes(word)) && gift.tags.some((tag) => tag.includes(word))) {
+      score += 16;
+    }
+  }
+
   // Light baseline so something always ranks.
   score += 1;
   return score;
 }
 
 function overlappingLikes(gift: GiftIdea, likes: string[]): string[] {
+  // Prefer shorter distinctive likes; skip compounds already covered by parts.
+  const ordered = [...likes].sort((a, b) => a.length - b.length);
   const hits: string[] = [];
-  for (const like of likes) {
+  for (const like of ordered) {
+    if (hits.some((h) => like.includes(h))) continue;
     const tokens = tokenize(like);
     const matched = gift.tags.some(
       (tag) =>
@@ -71,7 +82,7 @@ function overlappingLikes(gift: GiftIdea, likes: string[]): string[] {
         tag.includes(like) ||
         tokens.some((t) => tag.includes(t) || t.includes(tag)),
     );
-    if (matched && !hits.includes(like)) hits.push(like);
+    if (matched) hits.push(like);
   }
   return hits.slice(0, 3);
 }
