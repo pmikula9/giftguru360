@@ -14,6 +14,56 @@ function formatPrice(value: number): string {
   }).format(value);
 }
 
+function ProductThumb({
+  name,
+  imageUrl,
+}: {
+  name: string;
+  imageUrl: string | null;
+}) {
+  const [failed, setFailed] = useState(false);
+  const showImage = Boolean(imageUrl) && !failed;
+
+  return (
+    <div className="product-thumb" aria-hidden={showImage ? undefined : true}>
+      {showImage ? (
+        <img
+          src={imageUrl as string}
+          alt=""
+          width={72}
+          height={72}
+          loading="lazy"
+          decoding="async"
+          className="product-thumb__img"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span className="product-thumb__placeholder" title={`${name} photo unavailable`}>
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" aria-hidden="true">
+            <rect
+              x="3"
+              y="5"
+              width="18"
+              height="14"
+              rx="2.5"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            />
+            <circle cx="9" cy="10" r="1.6" fill="currentColor" opacity="0.7" />
+            <path
+              d="M5.5 17l4.2-4.2a1.2 1.2 0 011.7 0L14 16l1.3-1.3a1.2 1.2 0 011.7 0L18.5 17"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function GiftSearch() {
   const inputId = useId();
   const [query, setQuery] = useState("");
@@ -222,29 +272,34 @@ export function GiftSearch() {
                   className="result-card fade p-5 sm:p-6"
                   style={{ animationDelay: `${0.08 * index}s` }}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <p className="text-xs tracking-[0.14em] text-sage uppercase">
-                      {idea.category}
-                    </p>
-                    <p className="shrink-0 font-medium text-champagne">
-                      ~{formatPrice(idea.priceApprox)}
-                    </p>
+                  <div className="flex gap-3.5 sm:gap-4">
+                    <ProductThumb name={idea.name} imageUrl={idea.imageUrl} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-xs tracking-[0.14em] text-sage uppercase">
+                          {idea.category}
+                        </p>
+                        <p className="shrink-0 font-medium text-champagne">
+                          ~{formatPrice(idea.priceApprox)}
+                        </p>
+                      </div>
+                      <h3 className="mt-2 font-[family-name:var(--font-fraunces)] text-xl leading-snug text-foam sm:text-2xl">
+                        {idea.name}
+                      </h3>
+                      <p className="mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]">
+                        {idea.whyItFits}
+                      </p>
+                      <a
+                        href={idea.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="buy-link mt-4 inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
+                      >
+                        Buy at {idea.storeName}
+                        <span aria-hidden="true">↗</span>
+                      </a>
+                    </div>
                   </div>
-                  <h3 className="mt-3 font-[family-name:var(--font-fraunces)] text-2xl leading-snug text-foam">
-                    {idea.name}
-                  </h3>
-                  <p className="mt-3 text-[0.98rem] leading-relaxed text-text-muted">
-                    {idea.whyItFits}
-                  </p>
-                  <a
-                    href={idea.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="buy-link mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
-                  >
-                    Buy at {idea.storeName}
-                    <span aria-hidden="true">↗</span>
-                  </a>
                 </li>
               ))}
             </ul>

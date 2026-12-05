@@ -3,6 +3,7 @@ import type { GiftIdea } from "./types";
 /**
  * Curated sample catalog for V1 — no API keys required.
  * Buy links are verified major-retailer product/category/search pages (HTTP 200).
+ * imageUrl values are verified HTTPS Unsplash product photos (HTTP 200).
  */
 export const GIFT_CATALOG: GiftIdea[] = [
   {
@@ -17,6 +18,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
     url: "https://www.nordstrom.com/sr?keyword=italian%20cashmere%20wrap",
     storeName: "Nordstrom",
+    imageUrl:
+      "https://images.unsplash.com/photo-1601924994987-69e26d50dc26?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "limoges-tea",
@@ -30,6 +33,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "mom", "friend"],
     url: "https://www.amazon.com/s?k=limoges+porcelain+tea+set",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1578749556568-bc2c40e68b61?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "silk-scarf",
@@ -43,6 +48,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
     url: "https://www.nordstrom.com/sr?keyword=silk%20scarf",
     storeName: "Nordstrom",
+    imageUrl:
+      "https://images.unsplash.com/photo-1583292650898-7d22cd27ca6f?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "cashmere-sweater",
@@ -56,6 +63,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "husband", "dad"],
     url: "https://www.amazon.com/s?k=scottish+cashmere+crewneck+sweater",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1434389677669-e08b4cac3105?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "bone-china-dinner",
@@ -69,6 +78,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "mom", "couple"],
     url: "https://www.amazon.com/s?k=english+bone+china+dinner+plates",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1610701596007-11502861dcfa?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "leather-tote",
@@ -82,6 +93,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
     url: "https://www.nordstrom.com/sr?keyword=italian%20leather%20tote",
     storeName: "Nordstrom",
+    imageUrl:
+      "https://images.unsplash.com/photo-1590874103328-eac38a683ce7?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "perfume-niche",
@@ -95,6 +108,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
     url: "https://www.sephora.com/search?keyword=byredo%20perfume",
     storeName: "Sephora",
+    imageUrl:
+      "https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "spa-weekend",
@@ -108,6 +123,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "mom"],
     url: "https://www.spafinder.com/",
     storeName: "SpaFinder",
+    imageUrl:
+      "https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "watch-minimal",
@@ -121,6 +138,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "husband", "dad", "girlfriend"],
     url: "https://nomos-glashuette.com/en/watches",
     storeName: "NOMOS",
+    imageUrl:
+      "https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "cashmere-throw",
@@ -134,6 +153,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "mom", "friend", "couple"],
     url: "https://www.target.com/s?searchTerm=cashmere%20throw",
     storeName: "Target",
+    imageUrl:
+      "https://images.unsplash.com/photo-1580301762395-21ce84d00bc6?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "cooking-class",
@@ -147,6 +168,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "couple", "girlfriend"],
     url: "https://www.airbnb.com/s/experiences?refinement_paths%5B%5D=%2Fexperiences&query=Italian%20cooking%20class",
     storeName: "Airbnb",
+    imageUrl:
+      "https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "jewelry-pearl",
@@ -160,6 +183,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "mom"],
     url: "https://www.amazon.com/s?k=cultured+pearl+drop+earrings",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "camera-instant",
@@ -173,6 +198,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["friend", "sister", "girlfriend", "teen", "wife"],
     url: "https://instax.com/mini12/",
     storeName: "instax",
+    imageUrl:
+      "https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "wine-subscription",
@@ -186,6 +213,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "husband", "friend", "couple"],
     url: "https://www.wsjwine.com/wine-clubs",
     storeName: "WSJ Wine",
+    imageUrl:
+      "https://images.unsplash.com/photo-1510812431401-41d2bd2722f3?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "sneakers-designer",
@@ -199,6 +228,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "girlfriend", "husband", "teen"],
     url: "https://www.nordstrom.com/sr?keyword=designer%20leather%20sneakers",
     storeName: "Nordstrom",
+    imageUrl:
+      "https://images.unsplash.com/photo-1549298916-b41d501d3772?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "art-print",
@@ -212,6 +243,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "partner", "friend", "mom"],
     url: "https://www.amazon.com/s?k=framed+gallery+art+print",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1579783902614-a3fb3927b6a5?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "headphones",
@@ -225,6 +258,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["husband", "wife", "partner", "dad", "friend"],
     url: "https://www.amazon.com/s?k=bose+quietcomfort+headphones",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "kids-stem",
@@ -238,6 +273,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["child", "kid", "son", "daughter", "nephew", "niece"],
     url: "https://www.amazon.com/s?k=junior+robotics+kit+for+kids",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "golf-lesson",
@@ -251,6 +288,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["dad", "husband", "partner", "brother"],
     url: "https://www.amazon.com/s?k=private+golf+lesson+gift+certificate",
     storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1535131749006-b7f58c99034b?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
     id: "china-vase",
@@ -264,5 +303,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     recipients: ["wife", "mom", "friend", "partner"],
     url: "https://www.target.com/s?searchTerm=ceramic%20vase",
     storeName: "Target",
+    imageUrl:
+      "https://images.unsplash.com/photo-1565193566173-7a0ee3dbe261?auto=format&fit=crop&w=240&h=240&q=80",
   },
 ];

@@ -1,4 +1,5 @@
 import { resolveBuyLink } from "./buy-links";
+import { sanitizeImageUrl } from "./image-urls";
 import { matchSampleCatalog } from "./match-gifts";
 import { parseGiftQuery } from "./parse-query";
 import type { GiftSearchProvider, GiftSearchResult } from "./types";
@@ -36,7 +37,7 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
           {
             role: "system",
             content:
-              'Return JSON: {"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store"}]}. Give 4-6 concrete gift ideas with approximate USD prices. For each idea, url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.) where someone can buy that gift. Prefer specific product pages you are confident exist; if unsure of an exact SKU page, use a well-formed retailer search URL for that product name (e.g. https://www.amazon.com/s?k=...). Never invent fake or placeholder URLs. Include storeName as the retailer brand.',
+              'Return JSON: {"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store","imageUrl":"https://..."}]}. Give 4-6 concrete gift ideas with approximate USD prices. For each idea, url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.) where someone can buy that gift. Prefer specific product pages you are confident exist; if unsure of an exact SKU page, use a well-formed retailer search URL for that product name (e.g. https://www.amazon.com/s?k=...). Never invent fake or placeholder URLs. Include storeName as the retailer brand. For imageUrl, when possible include a real https product photo URL from a known CDN (brand site, retailer CDN, or images.unsplash.com). Use https only. If you are not confident a photo URL exists, omit imageUrl rather than inventing a broken host.',
           },
           {
             role: "user",
@@ -67,6 +68,7 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
         matchScore?: number;
         url?: string;
         storeName?: string;
+        imageUrl?: string;
       }>;
     };
 
@@ -89,6 +91,7 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
           matchScore: Number(idea.matchScore) || 80 - index,
           url: buy.url,
           storeName: buy.storeName,
+          imageUrl: sanitizeImageUrl(idea.imageUrl),
         };
       }),
       parsed,
