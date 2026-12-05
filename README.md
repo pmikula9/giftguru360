@@ -18,12 +18,12 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 3. Specific requests return personalized ideas from AI (when `GIFTGURU_AI_API_KEY` is set) or a curated sample catalog.
 4. Results show a product photo, why it fits, approximate price, and a **Buy** link to a real retailer page (opens in a new tab).
 
-## Plug in a real AI later
+## Plug in Grok (xAI)
 
-Set these server-side secrets (never put them in browser code):
+Gift ideas default to the **xAI Grok** chat completions API (`https://api.x.ai/v1`). Set these server-side secrets (never put them in browser code):
 
-- `GIFTGURU_AI_API_KEY` — required to leave sample mode
-- `GIFTGURU_AI_BASE_URL` — optional, defaults to OpenAI-compatible `/v1`
-- `GIFTGURU_AI_MODEL` — optional model name
+- `GIFTGURU_AI_API_KEY` — your **xAI / Grok** API key (not an OpenAI key). Required to leave sample mode. Create one at [console.x.ai](https://console.x.ai).
+- `GIFTGURU_AI_BASE_URL` — optional; defaults to `https://api.x.ai/v1`
+- `GIFTGURU_AI_MODEL` — optional; defaults to `grok-4.7`
 
-The swap lives in `src/lib/gift-provider.ts`. If the AI call fails or the key is missing, the sample matcher still runs.
+The call lives in `src/lib/gift-provider.ts`. If the AI call fails or the key is missing, the sample matcher still runs.

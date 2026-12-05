@@ -16,8 +16,9 @@ import type {
 /**
  * Pluggable gift search.
  *
- * Prefer AI when GIFTGURU_AI_API_KEY is set. Sample catalog is the fallback.
+ * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. Sample catalog is the fallback.
  * Both paths can return clarifying questions when the request is too generic.
+ * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
  */
 
 type AiIdea = {
@@ -76,11 +77,11 @@ async function searchWithAi(
   const apiKey = process.env.GIFTGURU_AI_API_KEY;
   if (!apiKey) return null;
 
-  const baseUrl = (process.env.GIFTGURU_AI_BASE_URL || "https://api.openai.com/v1").replace(
+  const baseUrl = (process.env.GIFTGURU_AI_BASE_URL || "https://api.x.ai/v1").replace(
     /\/$/,
     "",
   );
-  const model = process.env.GIFTGURU_AI_MODEL || "gpt-4o-mini";
+  const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
   const parsed = parseGiftQuery(query);
   const forceResults = options?.forceResults === true;
 
