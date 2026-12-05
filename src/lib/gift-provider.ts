@@ -2,16 +2,77 @@ import { resolveBuyLink } from "./buy-links";
 import { sanitizeImageUrl } from "./image-urls";
 import { matchSampleCatalog } from "./match-gifts";
 import { parseGiftQuery } from "./parse-query";
-import type { GiftSearchProvider, GiftSearchResult } from "./types";
+import {
+  buildClarifyingQuestions,
+  clarificationNote,
+  isQuerySpecificEnough,
+} from "./specificity";
+import type {
+  GiftSearchOptions,
+  GiftSearchProvider,
+  GiftSearchResult,
+} from "./types";
 
 /**
  * Pluggable gift search.
  *
- * V1: curated catalog + local matching (no keys).
- * Later: set GIFTGURU_AI_API_KEY (and optionally GIFTGURU_AI_BASE_URL /
- * GIFTGURU_AI_MODEL) to call a real model. Keep secrets server-side only.
+ * Prefer AI when GIFTGURU_AI_API_KEY is set. Sample catalog is the fallback.
+ * Both paths can return clarifying questions when the request is too generic.
  */
-async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
+
+type AiIdea = {
+  id?: string;
+  name?: string;
+  whyItFits?: string;
+  priceApprox?: number;
+  category?: string;
+  matchScore?: number;
+  url?: string;
+  storeName?: string;
+  imageUrl?: string;
+};
+
+type AiPayload = {
+  status?: string;
+  clarifyingQuestions?: unknown;
+  ideas?: AiIdea[];
+};
+
+function normalizeQuestions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((q): q is string => typeof q === "string")
+    .map((q) => q.trim())
+    .filter((q) => q.length > 8 && q.length < 220)
+    .slice(0, 4);
+}
+
+function mapIdeas(ideas: AiIdea[]): GiftSearchResult["ideas"] {
+  return ideas.slice(0, 6).map((idea, index) => {
+    const name = idea.name || `Gift idea ${index + 1}`;
+    const buy = resolveBuyLink({
+      name,
+      url: idea.url,
+      storeName: idea.storeName,
+    });
+    return {
+      id: idea.id || `ai-${index}`,
+      name,
+      whyItFits: idea.whyItFits || "A thoughtful match for this request.",
+      priceApprox: Number(idea.priceApprox) || 0,
+      category: idea.category || "Gift",
+      matchScore: Number(idea.matchScore) || 80 - index,
+      url: buy.url,
+      storeName: buy.storeName,
+      imageUrl: sanitizeImageUrl(idea.imageUrl),
+    };
+  });
+}
+
+async function searchWithAi(
+  query: string,
+  options?: GiftSearchOptions,
+): Promise<GiftSearchResult | null> {
   const apiKey = process.env.GIFTGURU_AI_API_KEY;
   if (!apiKey) return null;
 
@@ -21,6 +82,7 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
   );
   const model = process.env.GIFTGURU_AI_MODEL || "gpt-4o-mini";
   const parsed = parseGiftQuery(query);
+  const forceResults = options?.forceResults === true;
 
   try {
     const response = await fetch(`${baseUrl}/chat/completions`, {
@@ -36,12 +98,23 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
         messages: [
           {
             role: "system",
-            content:
-              'Return JSON: {"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store","imageUrl":"https://..."}]}. Give 4-6 concrete gift ideas with approximate USD prices. For each idea, url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.) where someone can buy that gift. Prefer specific product pages you are confident exist; if unsure of an exact SKU page, use a well-formed retailer search URL for that product name (e.g. https://www.amazon.com/s?k=...). Never invent fake or placeholder URLs. Include storeName as the retailer brand. For imageUrl, when possible include a real https product photo URL from a known CDN (brand site, retailer CDN, or images.unsplash.com). Use https only. If you are not confident a photo URL exists, omit imageUrl rather than inventing a broken host.',
+            content: [
+              "You personalize gift ideas for a real person described in the request.",
+              'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store","imageUrl":"https://..."}]}',
+              forceResults
+                ? 'The user asked to see gift ideas now. Set status to "results" and return 4-6 concrete ideas even if the request is thin. Prefer broadly thoughtful gifts for the recipient when details are sparse; still keep whyItFits honest about limited info. Leave clarifyingQuestions empty.'
+                : [
+                    'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
+                    'If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give 4-6 concrete gift ideas with approximate USD prices tailored to that person.',
+                  ].join(" "),
+              "For each idea, whyItFits must reference something specific from the request when available. url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.). Prefer specific product pages you are confident exist; if unsure, use a well-formed retailer search URL (e.g. https://www.amazon.com/s?k=...). Never invent fake URLs. Include storeName. For imageUrl, when possible include a real https product photo URL from a known CDN; omit imageUrl rather than inventing a broken host.",
+            ].join(" "),
           },
           {
             role: "user",
-            content: `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}`,
+            content: `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\nLocal specificity hint: ${
+              isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
+            }\nforceResults: ${forceResults}`,
           },
         ],
       }),
@@ -58,42 +131,34 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
     const content = data.choices?.[0]?.message?.content;
     if (!content) return null;
 
-    const json = JSON.parse(content) as {
-      ideas?: Array<{
-        id?: string;
-        name?: string;
-        whyItFits?: string;
-        priceApprox?: number;
-        category?: string;
-        matchScore?: number;
-        url?: string;
-        storeName?: string;
-        imageUrl?: string;
-      }>;
-    };
+    const json = JSON.parse(content) as AiPayload;
+    const questions = normalizeQuestions(json.clarifyingQuestions);
+    const wantsClarify =
+      !forceResults &&
+      (json.status === "needs_clarification" ||
+        (questions.length >= 2 && (!Array.isArray(json.ideas) || json.ideas.length === 0)));
 
-    if (!Array.isArray(json.ideas) || json.ideas.length === 0) return null;
+    if (wantsClarify) {
+      const prompts =
+        questions.length >= 2 ? questions : buildClarifyingQuestions(parsed);
+      return {
+        status: "needs_clarification",
+        ideas: [],
+        parsed,
+        provider: "ai",
+        clarifyingQuestions: prompts.slice(0, 4),
+        note: clarificationNote(parsed),
+      };
+    }
+
+    if (!Array.isArray(json.ideas) || json.ideas.length === 0) {
+      // AI returned neither usable ideas nor questions — fall through to sample.
+      return null;
+    }
 
     return {
-      ideas: json.ideas.slice(0, 6).map((idea, index) => {
-        const name = idea.name || `Gift idea ${index + 1}`;
-        const buy = resolveBuyLink({
-          name,
-          url: idea.url,
-          storeName: idea.storeName,
-        });
-        return {
-          id: idea.id || `ai-${index}`,
-          name,
-          whyItFits: idea.whyItFits || "A thoughtful match for this request.",
-          priceApprox: Number(idea.priceApprox) || 0,
-          category: idea.category || "Gift",
-          matchScore: Number(idea.matchScore) || 80 - index,
-          url: buy.url,
-          storeName: buy.storeName,
-          imageUrl: sanitizeImageUrl(idea.imageUrl),
-        };
-      }),
+      status: "results",
+      ideas: mapIdeas(json.ideas),
       parsed,
       provider: "ai",
     };
@@ -103,21 +168,44 @@ async function searchWithAi(query: string): Promise<GiftSearchResult | null> {
   }
 }
 
+function searchSample(query: string, options?: GiftSearchOptions): GiftSearchResult {
+  const parsed = parseGiftQuery(query);
+
+  if (!options?.forceResults && !isQuerySpecificEnough(parsed)) {
+    return {
+      status: "needs_clarification",
+      ideas: [],
+      parsed,
+      provider: "sample",
+      clarifyingQuestions: buildClarifyingQuestions(parsed),
+      note: clarificationNote(parsed),
+    };
+  }
+
+  const matched = matchSampleCatalog(parsed);
+  return {
+    ...matched,
+    status: "results",
+  };
+}
+
 export const giftProvider: GiftSearchProvider = {
-  async search(query: string): Promise<GiftSearchResult> {
+  async search(query: string, options?: GiftSearchOptions): Promise<GiftSearchResult> {
     const trimmed = query.trim();
     if (!trimmed) {
       return {
+        status: "needs_clarification",
         ideas: [],
         parsed: { raw: "", likes: [] },
         provider: "sample",
+        clarifyingQuestions: buildClarifyingQuestions({ raw: "", likes: [] }),
         note: "Enter a gift request to get ideas.",
       };
     }
 
-    const ai = await searchWithAi(trimmed);
+    const ai = await searchWithAi(trimmed, options);
     if (ai) return ai;
 
-    return matchSampleCatalog(parseGiftQuery(trimmed));
+    return searchSample(trimmed, options);
   },
 };

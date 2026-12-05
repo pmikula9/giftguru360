@@ -107,13 +107,38 @@ function extractLikes(text: string): string[] {
     /(?:likes?|loves?|into|enjoys?|interested in|fan of)\s+(.+?)(?:\.|$)/i,
   );
   if (likesClause?.[1]) {
+    const stopWords = new Set([
+      "budget",
+      "under",
+      "around",
+      "about",
+      "less",
+      "than",
+      "mothers",
+      "fathers",
+      "day",
+      "birthday",
+      "christmas",
+      "anniversary",
+      "prefers",
+      "prefer",
+      "practical",
+      "keepsakes",
+      "special",
+      "memorable",
+    ]);
     likesClause[1]
       .split(/,| and |&|\//)
       .map((part) => part.trim().toLowerCase())
       .filter((part) => part.length > 2 && part.length < 40)
       .forEach((part) => {
         const cleaned = part.replace(/[^a-z0-9\s-]/g, "").trim();
-        if (cleaned) found.add(cleaned);
+        if (!cleaned) return;
+        // Drop fragments that are mostly budget/occasion filler.
+        const tokens = cleaned.split(/\s+/);
+        if (tokens.every((t) => stopWords.has(t) || /^\d+$/.test(t))) return;
+        if (/^\d+$/.test(cleaned) || /budget|\$\d/.test(cleaned)) return;
+        found.add(cleaned);
       });
   }
 

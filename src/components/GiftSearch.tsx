@@ -6,6 +6,8 @@ import type { GiftSearchResult } from "@/lib/types";
 const EXAMPLE =
   "a christmas gift for my wife that is less than $900, she likes cashmere, china, european fashion";
 
+const GENERIC_EXAMPLE = "gift for my mom";
+
 function formatPrice(value: number): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -64,17 +66,33 @@ function ProductThumb({
   );
 }
 
+function combineQuery(base: string, details: string): string {
+  const a = base.trim();
+  const b = details.trim();
+  if (!b) return a;
+  if (!a) return b;
+  return `${a}. Extra details: ${b}`;
+}
+
 export function GiftSearch() {
   const inputId = useId();
+  const detailsId = useId();
   const [query, setQuery] = useState("");
+  const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GiftSearchResult | null>(null);
+  const [baseQuery, setBaseQuery] = useState("");
 
-  async function runSearch(nextQuery: string) {
+  async function runSearch(nextQuery: string, options?: { forceResults?: boolean }) {
     const trimmed = nextQuery.trim();
     if (!trimmed) {
       setError("Tell me a little about who you’re shopping for.");
+      return;
+    }
+
+    if (trimmed.length > 800) {
+      setError("Keep your request under 800 characters.");
       return;
     }
 
@@ -85,7 +103,10 @@ export function GiftSearch() {
       const response = await fetch("/api/gifts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: trimmed }),
+        body: JSON.stringify({
+          query: trimmed,
+          forceResults: options?.forceResults === true,
+        }),
       });
       const data = (await response.json()) as GiftSearchResult & { error?: string };
 
@@ -96,6 +117,14 @@ export function GiftSearch() {
       }
 
       setResult(data);
+      if (data.status === "needs_clarification") {
+        setBaseQuery(trimmed);
+        setDetails("");
+      } else {
+        setQuery(trimmed);
+        setBaseQuery(trimmed);
+      }
+
       requestAnimationFrame(() => {
         document.getElementById("gift-results")?.scrollIntoView({
           behavior: "smooth",
@@ -114,6 +143,22 @@ export function GiftSearch() {
     event.preventDefault();
     void runSearch(query);
   }
+
+  function onClarifySubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const richer = combineQuery(baseQuery || query, details);
+    if (!details.trim()) {
+      setError("Add a couple of details from the prompts above, then search again.");
+      return;
+    }
+    setQuery(richer);
+    void runSearch(richer);
+  }
+
+  const clarifying =
+    result?.status === "needs_clarification" &&
+    Array.isArray(result.clarifyingQuestions) &&
+    result.clarifyingQuestions.length > 0;
 
   return (
     <>
@@ -172,7 +217,7 @@ export function GiftSearch() {
           </h1>
           <p className="rise rise-delay-2 mt-4 max-w-lg text-base leading-relaxed text-text-muted sm:text-lg">
             Type who it’s for, the occasion, a budget, and what they love — in everyday
-            language.
+            language. If that’s thin, we’ll ask a few quick questions first.
           </p>
 
           <form
@@ -192,15 +237,26 @@ export function GiftSearch() {
               className="w-full resize-none bg-transparent px-3 py-2 text-base leading-relaxed text-foam outline-none placeholder:text-text-muted/70 sm:text-[1.05rem]"
             />
             <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <button
-                type="button"
-                className="text-left text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
-                onClick={() => {
-                  setQuery(EXAMPLE);
-                }}
-              >
-                Try an example
-              </button>
+              <div className="flex flex-col gap-2 sm:flex-row sm:gap-4">
+                <button
+                  type="button"
+                  className="text-left text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
+                  onClick={() => {
+                    setQuery(EXAMPLE);
+                  }}
+                >
+                  Try a specific example
+                </button>
+                <button
+                  type="button"
+                  className="text-left text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
+                  onClick={() => {
+                    setQuery(GENERIC_EXAMPLE);
+                  }}
+                >
+                  Try a vague one
+                </button>
+              </div>
               <button
                 type="submit"
                 disabled={loading}
@@ -226,89 +282,160 @@ export function GiftSearch() {
           aria-live="polite"
         >
           <div className="mx-auto max-w-5xl">
-            <div className="fade flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-              <div>
+            {clarifying ? (
+              <div className="fade max-w-2xl">
                 <p className="text-sm tracking-[0.16em] text-champagne uppercase">
-                  Gift ideas
+                  A little more detail
                 </p>
                 <h2 className="mt-2 font-[family-name:var(--font-fraunces)] text-3xl text-foam sm:text-4xl">
-                  {result.ideas.length
-                    ? `${result.ideas.length} ideas that fit`
-                    : "No strong matches yet"}
+                  Help us personalize this gift
                 </h2>
-              </div>
-              <p className="max-w-sm text-sm text-text-muted">
-                {result.provider === "sample"
-                  ? "Picked from GiftGuru360’s starter gift list."
-                  : "Picked with your connected AI helper."}
-              </p>
-            </div>
+                <p className="mt-4 text-base leading-relaxed text-text-muted">
+                  {result.note ||
+                    "A few thoughtful answers will lead to better, more personal ideas."}
+                </p>
 
-            {(result.parsed.occasion ||
-              result.parsed.recipient ||
-              result.parsed.budgetMax ||
-              result.parsed.likes.length > 0) && (
-              <p className="fade mt-5 text-sm text-mist">
-                Heard:{" "}
-                {[
-                  result.parsed.occasion,
-                  result.parsed.recipient ? `for ${result.parsed.recipient}` : null,
-                  result.parsed.budgetMax
-                    ? `under ${formatPrice(result.parsed.budgetMax)}`
-                    : null,
-                  result.parsed.likes.length
-                    ? `likes ${result.parsed.likes.slice(0, 4).join(", ")}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            )}
+                <ol className="clarify-list mt-7 list-none space-y-3 p-0">
+                  {result.clarifyingQuestions!.map((question, index) => (
+                    <li
+                      key={`${index}-${question.slice(0, 24)}`}
+                      className="clarify-item fade"
+                      style={{ animationDelay: `${0.06 * index}s` }}
+                    >
+                      <span className="clarify-item__num" aria-hidden="true">
+                        {index + 1}
+                      </span>
+                      <p className="text-[0.98rem] leading-relaxed text-foam">{question}</p>
+                    </li>
+                  ))}
+                </ol>
 
-            <ul className="mt-8 grid list-none gap-4 p-0 sm:grid-cols-2">
-              {result.ideas.map((idea, index) => (
-                <li
-                  key={idea.id}
-                  className="result-card fade p-5 sm:p-6"
-                  style={{ animationDelay: `${0.08 * index}s` }}
+                <form
+                  onSubmit={onClarifySubmit}
+                  className="search-shell mt-8 rounded-[1.4rem] p-3 sm:p-4"
                 >
-                  <div className="flex gap-3.5 sm:gap-4">
-                    <ProductThumb name={idea.name} imageUrl={idea.imageUrl} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="text-xs tracking-[0.14em] text-sage uppercase">
-                          {idea.category}
-                        </p>
-                        <p className="shrink-0 font-medium text-champagne">
-                          ~{formatPrice(idea.priceApprox)}
-                        </p>
-                      </div>
-                      <h3 className="mt-2 font-[family-name:var(--font-fraunces)] text-xl leading-snug text-foam sm:text-2xl">
-                        {idea.name}
-                      </h3>
-                      <p className="mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]">
-                        {idea.whyItFits}
-                      </p>
-                      <a
-                        href={idea.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="buy-link mt-4 inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
-                      >
-                        Buy at {idea.storeName}
-                        <span aria-hidden="true">↗</span>
-                      </a>
-                    </div>
+                  <label htmlFor={detailsId} className="sr-only">
+                    Extra details about the person
+                  </label>
+                  <textarea
+                    id={detailsId}
+                    name="details"
+                    rows={4}
+                    value={details}
+                    onChange={(event) => setDetails(event.target.value)}
+                    placeholder="Example: she loves gardening and cozy mornings, budget around $75, Mother’s Day, prefers practical keepsakes"
+                    className="w-full resize-none bg-transparent px-3 py-2 text-base leading-relaxed text-foam outline-none placeholder:text-text-muted/70 sm:text-[1.05rem]"
+                  />
+                  <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <button
+                      type="button"
+                      className="text-left text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
+                      disabled={loading}
+                      onClick={() => {
+                        void runSearch(baseQuery || query, { forceResults: true });
+                      }}
+                    >
+                      Show ideas anyway
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="cta-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-base"
+                    >
+                      {loading ? "Finding ideas…" : "Search with these details"}
+                    </button>
                   </div>
-                </li>
-              ))}
-            </ul>
+                </form>
+              </div>
+            ) : (
+              <>
+                <div className="fade flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <p className="text-sm tracking-[0.16em] text-champagne uppercase">
+                      Gift ideas
+                    </p>
+                    <h2 className="mt-2 font-[family-name:var(--font-fraunces)] text-3xl text-foam sm:text-4xl">
+                      {result.ideas.length
+                        ? result.ideas.length === 1
+                          ? "1 idea that fits"
+                          : `${result.ideas.length} ideas that fit`
+                        : "No strong matches yet"}
+                    </h2>
+                  </div>
+                  <p className="max-w-sm text-sm text-text-muted">
+                    {result.provider === "sample"
+                      ? "Picked from GiftGuru360’s starter gift list."
+                      : "Picked with your connected AI helper."}
+                  </p>
+                </div>
 
-            {!result.ideas.length ? (
-              <p className="mt-6 text-text-muted">
-                Try adding an occasion, who it’s for, a budget, or a few likes.
-              </p>
-            ) : null}
+                {(result.parsed.occasion ||
+                  result.parsed.recipient ||
+                  result.parsed.budgetMax ||
+                  result.parsed.likes.length > 0) && (
+                  <p className="fade mt-5 text-sm text-mist">
+                    Heard:{" "}
+                    {[
+                      result.parsed.occasion,
+                      result.parsed.recipient ? `for ${result.parsed.recipient}` : null,
+                      result.parsed.budgetMax
+                        ? `under ${formatPrice(result.parsed.budgetMax)}`
+                        : null,
+                      result.parsed.likes.length
+                        ? `likes ${result.parsed.likes.slice(0, 4).join(", ")}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
+
+                <ul className="mt-8 grid list-none gap-4 p-0 sm:grid-cols-2">
+                  {result.ideas.map((idea, index) => (
+                    <li
+                      key={idea.id}
+                      className="result-card fade p-5 sm:p-6"
+                      style={{ animationDelay: `${0.08 * index}s` }}
+                    >
+                      <div className="flex gap-3.5 sm:gap-4">
+                        <ProductThumb name={idea.name} imageUrl={idea.imageUrl} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-3">
+                            <p className="text-xs tracking-[0.14em] text-sage uppercase">
+                              {idea.category}
+                            </p>
+                            <p className="shrink-0 font-medium text-champagne">
+                              ~{formatPrice(idea.priceApprox)}
+                            </p>
+                          </div>
+                          <h3 className="mt-2 font-[family-name:var(--font-fraunces)] text-xl leading-snug text-foam sm:text-2xl">
+                            {idea.name}
+                          </h3>
+                          <p className="mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]">
+                            {idea.whyItFits}
+                          </p>
+                          <a
+                            href={idea.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="buy-link mt-4 inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
+                          >
+                            Buy at {idea.storeName}
+                            <span aria-hidden="true">↗</span>
+                          </a>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                {!result.ideas.length ? (
+                  <p className="mt-6 text-text-muted">
+                    Try adding an occasion, who it’s for, a budget, or a few likes.
+                  </p>
+                ) : null}
+              </>
+            )}
           </div>
         </section>
       ) : null}

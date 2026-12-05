@@ -36,13 +36,24 @@ export type GiftResultIdea = {
   imageUrl: string | null;
 };
 
+export type GiftSearchStatus = "results" | "needs_clarification";
+
 export type GiftSearchResult = {
+  /** Whether we returned gift ideas or need more detail first. */
+  status: GiftSearchStatus;
   ideas: GiftResultIdea[];
   parsed: ParsedGiftQuery;
   provider: "sample" | "ai";
   note?: string;
+  /** 2–4 short follow-up prompts when the request is too generic. */
+  clarifyingQuestions?: string[];
+};
+
+export type GiftSearchOptions = {
+  /** Skip clarification and return the best available ideas. */
+  forceResults?: boolean;
 };
 
 export type GiftSearchProvider = {
-  search: (query: string) => Promise<GiftSearchResult>;
+  search: (query: string, options?: GiftSearchOptions) => Promise<GiftSearchResult>;
 };
