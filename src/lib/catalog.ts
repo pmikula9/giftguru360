@@ -322,6 +322,36 @@ export const GIFT_CATALOG: GiftIdea[] = [
       "https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
+    id: "herb-garden-kit",
+    name: "Indoor Herb Garden Kit",
+    whyItFits:
+      "A practical, living gift for gardeners — fresh herbs for cozy kitchens and windowsills.",
+    priceApprox: 54,
+    category: "Home",
+    tags: ["gardening", "plants", "herbs", "cozy", "home", "practical"],
+    occasions: ["christmas", "birthday", "mothers day", "housewarming", "holiday"],
+    recipients: ["mom", "wife", "partner", "friend", "sister"],
+    url: "https://www.amazon.com/s?k=indoor+herb+garden+kit",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1466692476866-aef61467a095?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "cozy-throw-soft",
+    name: "Soft Everyday Throw Blanket",
+    whyItFits:
+      "A cozy morning companion — useful, giftable, and easy to love year-round.",
+    priceApprox: 72,
+    category: "Home",
+    tags: ["cozy", "home", "blanket", "soft", "practical", "winter"],
+    occasions: ["christmas", "birthday", "mothers day", "holiday", "housewarming"],
+    recipients: ["mom", "wife", "partner", "friend", "sister", "dad"],
+    url: "https://www.target.com/s?searchTerm=throw%20blanket",
+    storeName: "Target",
+    imageUrl:
+      "https://images.unsplash.com/photo-1584100936595-c0654b55a2e6?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
     id: "china-vase",
     name: "Hand-Painted Ceramic Vase",
     whyItFits:

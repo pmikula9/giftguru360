@@ -356,7 +356,9 @@ export function GiftSearch() {
                     </p>
                     <h2 className="mt-2 font-[family-name:var(--font-fraunces)] text-3xl text-foam sm:text-4xl">
                       {result.ideas.length
-                        ? `${result.ideas.length} ideas that fit`
+                        ? result.ideas.length === 1
+                          ? "1 idea that fits"
+                          : `${result.ideas.length} ideas that fit`
                         : "No strong matches yet"}
                     </h2>
                   </div>
