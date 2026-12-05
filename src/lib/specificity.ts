@@ -1,0 +1,107 @@
+import type { ParsedGiftQuery } from "./types";
+
+/**
+ * Decide whether a gift request is specific enough to personalize,
+ * or still too vague (e.g. "gift for my mom").
+ *
+ * Interests/likes are the strongest signal. Budget + occasion + recipient
+ * together is also enough to return ideas. Thin requests should ask
+ * thoughtful follow-ups first.
+ */
+export function isQuerySpecificEnough(parsed: ParsedGiftQuery): boolean {
+  const hasLikes = parsed.likes.length > 0;
+  if (hasLikes) return true;
+
+  const hasBudget = parsed.budgetMax != null;
+  const hasOccasion = Boolean(parsed.occasion);
+  const hasRecipient = Boolean(parsed.recipient);
+
+  // Recipient + occasion + budget without tastes is still workable.
+  if (hasRecipient && hasOccasion && hasBudget) return true;
+
+  // Longer free-text that already carries personality cues beyond labels.
+  const words = parsed.raw
+    .toLowerCase()
+    .split(/[^a-z0-9$]+/)
+    .filter(Boolean);
+  const filler = new Set([
+    "a",
+    "an",
+    "the",
+    "for",
+    "my",
+    "gift",
+    "gifts",
+    "present",
+    "presents",
+    "idea",
+    "ideas",
+    "please",
+    "looking",
+    "need",
+    "want",
+    "something",
+    "someone",
+    "who",
+    "is",
+    "to",
+    "of",
+    "and",
+    "or",
+    "under",
+    "less",
+    "than",
+    "about",
+  ]);
+  const contentWords = words.filter((w) => !filler.has(w) && w.length > 1);
+  if (contentWords.length >= 6 && (hasRecipient || hasOccasion || hasBudget)) {
+    return true;
+  }
+
+  return false;
+}
+
+/** Build 2–4 short clarifying prompts based on what’s missing. */
+export function buildClarifyingQuestions(parsed: ParsedGiftQuery): string[] {
+  const questions: string[] = [];
+  const who = parsed.recipient ? `your ${parsed.recipient}` : "them";
+
+  if (parsed.likes.length === 0) {
+    questions.push(
+      `What does ${who} love or spend free time on — hobbies, styles, brands, or little rituals?`,
+    );
+  }
+
+  if (parsed.budgetMax == null) {
+    questions.push("What’s a comfortable budget range for this gift?");
+  }
+
+  if (!parsed.occasion) {
+    questions.push("What’s the occasion, and when do you need the gift?");
+  }
+
+  if (!parsed.recipient) {
+    questions.push("Who is this for, and roughly how old are they?");
+  }
+
+  // Style / practicality always helps personalization when still thin.
+  if (questions.length < 3) {
+    questions.push(
+      `Do they prefer practical everyday gifts, or something more special and memorable?`,
+    );
+  }
+
+  if (questions.length < 3) {
+    questions.push(
+      `Anything they already have plenty of — or that you’d rather avoid?`,
+    );
+  }
+
+  // Keep 2–4 thoughtful prompts.
+  return questions.slice(0, 4);
+}
+
+export function clarificationNote(parsed: ParsedGiftQuery): string {
+  const who = parsed.recipient ? `your ${parsed.recipient}` : "them";
+  return `A little more about ${who} will help us suggest gifts that feel personal — not generic.`;
+}

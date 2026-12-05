@@ -292,6 +292,36 @@ export const GIFT_CATALOG: GiftIdea[] = [
       "https://images.unsplash.com/photo-1535131749006-b7f58c99034b?auto=format&fit=crop&w=240&h=240&q=80",
   },
   {
+    id: "golf-rangefinder",
+    name: "Compact Golf Rangefinder",
+    whyItFits:
+      "A practical course upgrade for golfers who love shaving strokes and geeking out on yardage.",
+    priceApprox: 89,
+    category: "Sports",
+    tags: ["golf", "sports", "tech", "outdoor", "gadget"],
+    occasions: ["christmas", "birthday", "fathers day", "holiday"],
+    recipients: ["dad", "husband", "partner", "brother", "friend"],
+    url: "https://www.amazon.com/s?k=golf+rangefinder",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1535131749006-b7f58c99034b?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "pour-over-kit",
+    name: "Pour-Over Coffee Kit",
+    whyItFits:
+      "Everyday ritual gear for coffee lovers — simple, useful, and easy to personalize with beans.",
+    priceApprox: 68,
+    category: "Kitchen",
+    tags: ["coffee", "kitchen", "cozy", "brewing", "home"],
+    occasions: ["christmas", "birthday", "housewarming", "holiday", "fathers day"],
+    recipients: ["dad", "husband", "partner", "friend", "brother", "mom"],
+    url: "https://www.williams-sonoma.com/search/results.html?words=pour%20over%20coffee",
+    storeName: "Williams Sonoma",
+    imageUrl:
+      "https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
     id: "china-vase",
     name: "Hand-Painted Ceramic Vase",
     whyItFits:

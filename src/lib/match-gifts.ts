@@ -128,6 +128,7 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
     .slice(0, 6);
 
   return {
+    status: "results",
     ideas: ranked,
     parsed,
     provider: "sample",

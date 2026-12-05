@@ -3,8 +3,12 @@ import { giftProvider } from "@/lib/gift-provider";
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { query?: unknown };
+    const body = (await request.json()) as {
+      query?: unknown;
+      forceResults?: unknown;
+    };
     const query = typeof body.query === "string" ? body.query : "";
+    const forceResults = body.forceResults === true;
 
     if (!query.trim()) {
       return NextResponse.json(
@@ -20,7 +24,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await giftProvider.search(query);
+    const result = await giftProvider.search(query, { forceResults });
     return NextResponse.json(result);
   } catch {
     return NextResponse.json(
