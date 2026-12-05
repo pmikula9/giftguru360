@@ -138,13 +138,13 @@ export function GiftSearch() {
               rows={3}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={EXAMPLE}
+              placeholder="Example: birthday gift for my dad under $100 who loves golf and coffee"
               className="w-full resize-none bg-transparent px-3 py-2 text-base leading-relaxed text-foam outline-none placeholder:text-text-muted/70 sm:text-[1.05rem]"
             />
             <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
-                className="text-left text-sm text-sage underline-offset-4 hover:text-champagne hover:underline"
+                className="text-left text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
                 onClick={() => {
                   setQuery(EXAMPLE);
                 }}
@@ -189,8 +189,8 @@ export function GiftSearch() {
               </div>
               <p className="max-w-sm text-sm text-text-muted">
                 {result.provider === "sample"
-                  ? "Matched from our sample catalog (works without API keys)."
-                  : "Matched with your connected AI provider."}
+                  ? "Picked from GiftGuru360’s starter gift list."
+                  : "Picked with your connected AI helper."}
               </p>
             </div>
 

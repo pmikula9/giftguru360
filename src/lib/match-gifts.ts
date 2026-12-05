@@ -24,22 +24,35 @@ function scoreGift(gift: GiftIdea, parsed: ParsedGiftQuery): number {
   if (parsed.occasion && gift.occasions.includes(parsed.occasion)) score += 12;
   if (parsed.recipient && gift.recipients.includes(parsed.recipient)) score += 14;
 
+  let likeHits = 0;
   for (const like of parsed.likes) {
     const likeTokens = tokenize(like);
+    let hitThisLike = false;
     for (const tag of gift.tags) {
       if (tag === like || like.includes(tag) || tag.includes(like)) {
         score += 18;
+        hitThisLike = true;
       } else if (likeTokens.some((t) => tag.includes(t) || t.includes(tag))) {
         score += 10;
+        hitThisLike = true;
       }
     }
     if (gift.name.toLowerCase().includes(like) || gift.category.toLowerCase().includes(like)) {
       score += 6;
+      hitThisLike = true;
     }
+    if (hitThisLike) likeHits += 1;
   }
 
   for (const tag of gift.tags) {
     if (rawTokens.has(tag)) score += 5;
+  }
+
+  // Prefer items that actually touch stated likes when likes were provided.
+  if (parsed.likes.length >= 2 && likeHits === 0) {
+    score -= 25;
+  } else if (likeHits >= 2) {
+    score += 12;
   }
 
   // Light baseline so something always ranks.
@@ -47,18 +60,34 @@ function scoreGift(gift: GiftIdea, parsed: ParsedGiftQuery): number {
   return score;
 }
 
-function buildWhy(gift: GiftIdea, parsed: ParsedGiftQuery): string {
-  const bits: string[] = [];
-  if (parsed.recipient) bits.push(`for your ${parsed.recipient}`);
-  if (parsed.occasion) bits.push(`for ${parsed.occasion}`);
-  if (parsed.likes.length) {
-    const top = parsed.likes.slice(0, 3).join(", ");
-    bits.push(`echoing ${top}`);
+function overlappingLikes(gift: GiftIdea, likes: string[]): string[] {
+  const hits: string[] = [];
+  for (const like of likes) {
+    const tokens = tokenize(like);
+    const matched = gift.tags.some(
+      (tag) =>
+        tag === like ||
+        like.includes(tag) ||
+        tag.includes(like) ||
+        tokens.some((t) => tag.includes(t) || t.includes(tag)),
+    );
+    if (matched && !hits.includes(like)) hits.push(like);
   }
-  if (parsed.budgetMax) bits.push(`comfortably under $${parsed.budgetMax}`);
+  return hits.slice(0, 3);
+}
 
-  if (!bits.length) return gift.whyItFits;
-  return `${gift.whyItFits} A strong match ${bits.join(" · ")}.`;
+function buildWhy(gift: GiftIdea, parsed: ParsedGiftQuery): string {
+  const liked = overlappingLikes(gift, parsed.likes);
+  if (liked.length) {
+    return `${gift.whyItFits} Speaks to their love of ${liked.join(", ")}.`;
+  }
+  if (parsed.recipient && parsed.occasion) {
+    return `${gift.whyItFits} A thoughtful pick for your ${parsed.recipient} this ${parsed.occasion}.`;
+  }
+  if (parsed.recipient) {
+    return `${gift.whyItFits} A thoughtful pick for your ${parsed.recipient}.`;
+  }
+  return gift.whyItFits;
 }
 
 export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
