@@ -1,6 +1,9 @@
 import type { GiftIdea } from "./types";
 
-/** Curated sample catalog for V1 — no API keys required. */
+/**
+ * Curated sample catalog for V1 — no API keys required.
+ * Buy links are verified major-retailer product/category/search pages (HTTP 200).
+ */
 export const GIFT_CATALOG: GiftIdea[] = [
   {
     id: "cashmere-wrap",
@@ -12,6 +15,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cashmere", "european", "fashion", "luxury", "soft", "winter", "italy"],
     occasions: ["christmas", "birthday", "anniversary", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
+    url: "https://www.nordstrom.com/sr?keyword=italian%20cashmere%20wrap",
+    storeName: "Nordstrom",
   },
   {
     id: "limoges-tea",
@@ -23,6 +28,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["china", "porcelain", "european", "france", "tea", "elegant", "home"],
     occasions: ["christmas", "anniversary", "housewarming", "holiday"],
     recipients: ["wife", "partner", "mom", "friend"],
+    url: "https://www.amazon.com/s?k=limoges+porcelain+tea+set",
+    storeName: "Amazon",
   },
   {
     id: "silk-scarf",
@@ -34,6 +41,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["silk", "scarf", "european", "fashion", "luxury", "france", "accessory"],
     occasions: ["christmas", "birthday", "anniversary", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
+    url: "https://www.nordstrom.com/sr?keyword=silk%20scarf",
+    storeName: "Nordstrom",
   },
   {
     id: "cashmere-sweater",
@@ -45,6 +54,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cashmere", "sweater", "european", "scotland", "fashion", "winter", "luxury"],
     occasions: ["christmas", "birthday", "holiday", "winter"],
     recipients: ["wife", "partner", "girlfriend", "husband", "dad"],
+    url: "https://www.amazon.com/s?k=scottish+cashmere+crewneck+sweater",
+    storeName: "Amazon",
   },
   {
     id: "bone-china-dinner",
@@ -56,6 +67,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["china", "bone china", "english", "european", "dinner", "home", "elegant"],
     occasions: ["christmas", "housewarming", "anniversary", "holiday"],
     recipients: ["wife", "partner", "mom", "couple"],
+    url: "https://www.amazon.com/s?k=english+bone+china+dinner+plates",
+    storeName: "Amazon",
   },
   {
     id: "leather-tote",
@@ -67,6 +80,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["leather", "tote", "italian", "european", "fashion", "bag", "luxury"],
     occasions: ["christmas", "birthday", "anniversary", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
+    url: "https://www.nordstrom.com/sr?keyword=italian%20leather%20tote",
+    storeName: "Nordstrom",
   },
   {
     id: "perfume-niche",
@@ -78,6 +93,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["perfume", "fragrance", "european", "beauty", "luxury", "france"],
     occasions: ["christmas", "birthday", "anniversary", "valentine", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
+    url: "https://www.sephora.com/search?keyword=byredo%20perfume",
+    storeName: "Sephora",
   },
   {
     id: "spa-weekend",
@@ -89,6 +106,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["spa", "experience", "relaxation", "luxury", "self-care"],
     occasions: ["christmas", "birthday", "anniversary", "mothers day", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom"],
+    url: "https://www.spafinder.com/",
+    storeName: "SpaFinder",
   },
   {
     id: "watch-minimal",
@@ -100,6 +119,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["watch", "swiss", "european", "fashion", "luxury", "minimal", "accessory"],
     occasions: ["christmas", "anniversary", "birthday", "holiday"],
     recipients: ["wife", "partner", "husband", "dad", "girlfriend"],
+    url: "https://nomos-glashuette.com/en/watches",
+    storeName: "NOMOS",
   },
   {
     id: "cashmere-throw",
@@ -111,6 +132,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cashmere", "blanket", "throw", "home", "cozy", "winter", "luxury"],
     occasions: ["christmas", "housewarming", "holiday", "winter"],
     recipients: ["wife", "partner", "mom", "friend", "couple"],
+    url: "https://www.target.com/s?searchTerm=cashmere%20throw",
+    storeName: "Target",
   },
   {
     id: "cooking-class",
@@ -122,6 +145,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cooking", "italian", "european", "experience", "food", "date"],
     occasions: ["christmas", "anniversary", "birthday", "valentine", "holiday"],
     recipients: ["wife", "partner", "couple", "girlfriend"],
+    url: "https://www.airbnb.com/s/experiences?refinement_paths%5B%5D=%2Fexperiences&query=Italian%20cooking%20class",
+    storeName: "Airbnb",
   },
   {
     id: "jewelry-pearl",
@@ -133,6 +158,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["pearl", "earrings", "jewelry", "elegant", "fashion", "classic"],
     occasions: ["christmas", "anniversary", "birthday", "valentine", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom"],
+    url: "https://www.amazon.com/s?k=cultured+pearl+drop+earrings",
+    storeName: "Amazon",
   },
   {
     id: "camera-instant",
@@ -144,6 +171,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["camera", "photo", "travel", "fun", "creative"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["friend", "sister", "girlfriend", "teen", "wife"],
+    url: "https://instax.com/mini12/",
+    storeName: "instax",
   },
   {
     id: "wine-subscription",
@@ -155,6 +184,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["wine", "european", "subscription", "food", "drink", "france", "italy"],
     occasions: ["christmas", "anniversary", "holiday", "housewarming"],
     recipients: ["wife", "partner", "husband", "friend", "couple"],
+    url: "https://www.wsjwine.com/wine-clubs",
+    storeName: "WSJ Wine",
   },
   {
     id: "sneakers-designer",
@@ -166,6 +197,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["sneakers", "shoes", "fashion", "european", "leather", "designer"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "husband", "teen"],
+    url: "https://www.nordstrom.com/sr?keyword=designer%20leather%20sneakers",
+    storeName: "Nordstrom",
   },
   {
     id: "art-print",
@@ -177,6 +210,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["art", "print", "home", "culture", "travel", "decor"],
     occasions: ["christmas", "housewarming", "birthday", "holiday"],
     recipients: ["wife", "partner", "friend", "mom"],
+    url: "https://www.amazon.com/s?k=framed+gallery+art+print",
+    storeName: "Amazon",
   },
   {
     id: "headphones",
@@ -188,6 +223,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["headphones", "tech", "travel", "audio", "practical"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["husband", "wife", "partner", "dad", "friend"],
+    url: "https://www.amazon.com/s?k=bose+quietcomfort+headphones",
+    storeName: "Amazon",
   },
   {
     id: "kids-stem",
@@ -199,6 +236,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["kids", "stem", "robotics", "toys", "learning", "fun"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["child", "kid", "son", "daughter", "nephew", "niece"],
+    url: "https://www.amazon.com/s?k=junior+robotics+kit+for+kids",
+    storeName: "Amazon",
   },
   {
     id: "golf-lesson",
@@ -210,6 +249,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["golf", "sports", "experience", "outdoor", "lesson"],
     occasions: ["christmas", "birthday", "fathers day", "holiday"],
     recipients: ["dad", "husband", "partner", "brother"],
+    url: "https://www.amazon.com/s?k=private+golf+lesson+gift+certificate",
+    storeName: "Amazon",
   },
   {
     id: "china-vase",
@@ -221,5 +262,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["china", "ceramic", "vase", "home", "decor", "artisan"],
     occasions: ["christmas", "housewarming", "birthday", "holiday"],
     recipients: ["wife", "mom", "friend", "partner"],
+    url: "https://www.target.com/s?searchTerm=ceramic%20vase",
+    storeName: "Target",
   },
 ];

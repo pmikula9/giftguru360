@@ -1,3 +1,4 @@
+import { resolveBuyLink } from "./buy-links";
 import { GIFT_CATALOG } from "./catalog";
 import type { GiftIdea, GiftSearchResult, ParsedGiftQuery } from "./types";
 
@@ -104,6 +105,11 @@ function buildWhy(gift: GiftIdea, parsed: ParsedGiftQuery): string {
 export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
   const ranked = GIFT_CATALOG.map((gift) => {
     const matchScore = scoreGift(gift, parsed);
+    const buy = resolveBuyLink({
+      name: gift.name,
+      url: gift.url,
+      storeName: gift.storeName,
+    });
     return {
       id: gift.id,
       name: gift.name,
@@ -111,6 +117,8 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
       priceApprox: gift.priceApprox,
       category: gift.category,
       matchScore,
+      url: buy.url,
+      storeName: buy.storeName,
     };
   })
     .filter((g) => g.matchScore >= 0)
