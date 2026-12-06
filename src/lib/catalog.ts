@@ -366,4 +366,184 @@ export const GIFT_CATALOG: GiftIdea[] = [
     imageUrl:
       "https://images.unsplash.com/photo-1565193566173-7a0ee3dbe261?auto=format&fit=crop&w=240&h=240&q=80",
   },
+  {
+    id: "cashmere-socks",
+    name: "Cashmere Bed Socks (Pair)",
+    whyItFits:
+      "A small luxury she’ll use every cold night — soft cashmere without a big commitment.",
+    priceApprox: 78,
+    category: "Fashion",
+    tags: ["cashmere", "socks", "cozy", "winter", "fashion", "luxury"],
+    occasions: ["christmas", "birthday", "holiday", "winter"],
+    recipients: ["wife", "partner", "mom", "girlfriend", "sister"],
+    url: "https://www.nordstrom.com/sr?keyword=cashmere%20socks",
+    storeName: "Nordstrom",
+    imageUrl:
+      "https://images.unsplash.com/photo-1586350977771-b3b0abd50c82?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "travel-journal",
+    name: "Leather Travel Journal",
+    whyItFits:
+      "A keep-forever notebook for trips, restaurants, and quiet reflections — great for travelers.",
+    priceApprox: 62,
+    category: "Stationery",
+    tags: ["travel", "journal", "leather", "writing", "culture", "gift"],
+    occasions: ["christmas", "birthday", "holiday"],
+    recipients: ["wife", "partner", "friend", "mom", "dad"],
+    url: "https://www.amazon.com/s?k=leather+travel+journal",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "espresso-machine",
+    name: "Compact Espresso Machine",
+    whyItFits:
+      "Café mornings at home — a step up for coffee lovers who already own the basics.",
+    priceApprox: 449,
+    category: "Kitchen",
+    tags: ["coffee", "espresso", "kitchen", "home", "luxury"],
+    occasions: ["christmas", "birthday", "housewarming", "holiday", "anniversary"],
+    recipients: ["dad", "husband", "partner", "wife", "friend"],
+    url: "https://www.williams-sonoma.com/search/results.html?words=espresso%20machine",
+    storeName: "Williams Sonoma",
+    imageUrl:
+      "https://images.unsplash.com/photo-1517668808822-9ebb02f2a0e6?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "skincare-set",
+    name: "Luxury Skincare Starter Set",
+    whyItFits:
+      "A polished self-care ritual — easy to personalize when beauty and calm are part of their vibe.",
+    priceApprox: 128,
+    category: "Beauty",
+    tags: ["skincare", "beauty", "self-care", "luxury", "spa"],
+    occasions: ["christmas", "birthday", "mothers day", "valentine", "holiday"],
+    recipients: ["wife", "partner", "mom", "girlfriend", "sister"],
+    url: "https://www.sephora.com/search?keyword=skincare%20set",
+    storeName: "Sephora",
+    imageUrl:
+      "https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "bluetooth-speaker",
+    name: "Portable Premium Bluetooth Speaker",
+    whyItFits:
+      "Music for kitchen nights, patio evenings, and travel — practical fun for almost anyone.",
+    priceApprox: 149,
+    category: "Tech",
+    tags: ["speaker", "tech", "music", "travel", "practical", "fun"],
+    occasions: ["christmas", "birthday", "holiday", "housewarming"],
+    recipients: ["dad", "husband", "partner", "friend", "teen", "brother"],
+    url: "https://www.amazon.com/s?k=portable+bluetooth+speaker",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1608043152269-423dbba4e7e1?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "linen-robe",
+    name: "European Linen Bath Robe",
+    whyItFits:
+      "Breathable linen luxury for slow mornings — elegant, useful, and gift-wrap friendly.",
+    priceApprox: 165,
+    category: "Home",
+    tags: ["linen", "robe", "european", "home", "cozy", "luxury", "spa"],
+    occasions: ["christmas", "birthday", "anniversary", "holiday", "mothers day"],
+    recipients: ["wife", "partner", "mom", "girlfriend"],
+    url: "https://www.nordstrom.com/sr?keyword=linen%20robe",
+    storeName: "Nordstrom",
+    imageUrl:
+      "https://images.unsplash.com/photo-1631889993959-41b4e9c6e3c5?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "tea-subscription",
+    name: "Artisan Tea Subscription (3 Months)",
+    whyItFits:
+      "A recurring taste adventure — lovely for china lovers and cozy morning rituals.",
+    priceApprox: 96,
+    category: "Food & Drink",
+    tags: ["tea", "subscription", "china", "cozy", "food", "drink"],
+    occasions: ["christmas", "birthday", "mothers day", "holiday", "housewarming"],
+    recipients: ["mom", "wife", "partner", "friend", "sister"],
+    url: "https://www.amazon.com/s?k=tea+subscription+box",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1564890367538-4652c4d4f8f0?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "hiking-poles",
+    name: "Carbon Fiber Hiking Poles",
+    whyItFits:
+      "Trail-ready gear for outdoor lovers — useful, lightweight, and easy to upgrade.",
+    priceApprox: 119,
+    category: "Sports",
+    tags: ["hiking", "outdoor", "sports", "travel", "practical"],
+    occasions: ["christmas", "birthday", "fathers day", "holiday"],
+    recipients: ["dad", "husband", "partner", "friend", "brother"],
+    url: "https://www.amazon.com/s?k=carbon+fiber+hiking+poles",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1551632811-561732d1e306?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "candles-set",
+    name: "Scented Candle Trio",
+    whyItFits:
+      "Atmosphere in a box — a low-risk, high-delight gift when home and mood matter.",
+    priceApprox: 58,
+    category: "Home",
+    tags: ["candles", "home", "cozy", "scent", "decor", "practical"],
+    occasions: ["christmas", "birthday", "housewarming", "holiday", "mothers day"],
+    recipients: ["mom", "wife", "partner", "friend", "sister"],
+    url: "https://www.target.com/s?searchTerm=scented%20candle%20set",
+    storeName: "Target",
+    imageUrl:
+      "https://images.unsplash.com/photo-1602602670216-724aaae8bf7d?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "cookbook-european",
+    name: "European Regional Cookbook",
+    whyItFits:
+      "Recipes with a travel story — ideal when they love food, Europe, or cooking nights in.",
+    priceApprox: 42,
+    category: "Books",
+    tags: ["cookbook", "european", "food", "cooking", "culture", "home"],
+    occasions: ["christmas", "birthday", "housewarming", "holiday"],
+    recipients: ["wife", "partner", "mom", "friend", "dad"],
+    url: "https://www.amazon.com/s?k=european+cookbook",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "silk-pillowcase",
+    name: "Mulberry Silk Pillowcase Set",
+    whyItFits:
+      "A beauty-sleep upgrade she’ll notice every morning — soft, practical luxury.",
+    priceApprox: 89,
+    category: "Home",
+    tags: ["silk", "pillowcase", "beauty", "home", "cozy", "luxury"],
+    occasions: ["christmas", "birthday", "holiday", "mothers day", "valentine"],
+    recipients: ["wife", "partner", "mom", "girlfriend", "sister"],
+    url: "https://www.nordstrom.com/sr?keyword=silk%20pillowcase",
+    storeName: "Nordstrom",
+    imageUrl:
+      "https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&w=240&h=240&q=80",
+  },
+  {
+    id: "desk-lamp",
+    name: "Adjustable Brass Desk Lamp",
+    whyItFits:
+      "Warm light for reading nooks and work-from-home desks — stylish and useful.",
+    priceApprox: 134,
+    category: "Home",
+    tags: ["lamp", "home", "desk", "decor", "practical", "reading"],
+    occasions: ["christmas", "birthday", "housewarming", "holiday"],
+    recipients: ["dad", "husband", "partner", "friend", "mom", "wife"],
+    url: "https://www.amazon.com/s?k=brass+desk+lamp",
+    storeName: "Amazon",
+    imageUrl:
+      "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=240&h=240&q=80",
+  },
 ];

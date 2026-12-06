@@ -297,6 +297,74 @@ body {
   background: linear-gradient(135deg, var(--champagne), var(--champagne-deep));
 }
 
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem 1rem;
+}
+
+.pagination__pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+}
+
+.pagination__btn,
+.pagination__page {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.85rem;
+  border: 1px solid rgba(242, 246, 243, 0.16);
+  background: rgba(8, 22, 17, 0.45);
+  color: var(--foam);
+  font-size: 0.92rem;
+  font-weight: 500;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.pagination__btn {
+  padding: 0 1.1rem;
+}
+
+.pagination__page {
+  min-width: 2.5rem;
+  padding: 0 0.65rem;
+}
+
+.pagination__btn:hover:not(:disabled),
+.pagination__page:hover:not(.pagination__page--current) {
+  border-color: rgba(212, 176, 122, 0.55);
+  color: var(--champagne);
+  transform: translateY(-1px);
+}
+
+.pagination__page--current {
+  border-color: rgba(212, 176, 122, 0.7);
+  background: linear-gradient(135deg, rgba(212, 176, 122, 0.28), rgba(184, 137, 74, 0.18));
+  color: var(--champagne);
+}
+
+.pagination__btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pagination__btn:focus-visible,
+.pagination__page:focus-visible {
+  outline: 2px solid var(--champagne);
+  outline-offset: 3px;
+}
+
 @media (min-width: 640px) {
   .product-thumb {
     width: 5rem;

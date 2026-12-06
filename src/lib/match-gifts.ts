@@ -1,6 +1,7 @@
 import { resolveBuyLink } from "./buy-links";
 import { GIFT_CATALOG } from "./catalog";
 import { sanitizeImageUrl } from "./image-urls";
+import { RESULT_POOL_SIZE } from "./pagination";
 import type { GiftIdea, GiftSearchResult, ParsedGiftQuery } from "./types";
 
 function tokenize(text: string): string[] {
@@ -125,7 +126,7 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
   })
     .filter((g) => g.matchScore >= 0)
     .sort((a, b) => b.matchScore - a.matchScore)
-    .slice(0, 6);
+    .slice(0, RESULT_POOL_SIZE);
 
   return {
     status: "results",
