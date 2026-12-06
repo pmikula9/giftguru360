@@ -91,6 +91,21 @@ export function isSearchStyleUrl(url: string): boolean {
       if (path.startsWith("/s/") || params.has("query")) return true;
     }
 
+    // Category / browse listing pages (not a single SKU)
+    if (
+      path.startsWith("/browse") ||
+      path.startsWith("/shop/men") ||
+      path.startsWith("/shop/women") ||
+      path.startsWith("/shop/home") ||
+      /\/collections\/[^/]+$/.test(path)
+    ) {
+      // Allow deeper product paths under /shop/…/product-slug when a 4th segment exists
+      const segments = path.split("/").filter(Boolean);
+      if (path.startsWith("/browse")) return true;
+      if (path.startsWith("/shop/") && segments.length <= 3) return true;
+      if (/\/collections\/[^/]+$/.test(path)) return true;
+    }
+
     // Generic path / query heuristics for other retailers
     if (
       path === "/search" ||
