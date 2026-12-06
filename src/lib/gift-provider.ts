@@ -67,8 +67,8 @@ function mapIdeas(ideas: AiIdea[]): GiftSearchResult["ideas"] {
       priceApprox: Number(idea.priceApprox) || 0,
       category: idea.category || "Gift",
       matchScore: Number(idea.matchScore) || 80 - index,
-      url: buy.url,
-      storeName: buy.storeName,
+      url: buy?.url ?? null,
+      storeName: buy?.storeName ?? null,
       imageUrl: sanitizeImageUrl(idea.imageUrl),
     };
   });
@@ -131,7 +131,7 @@ async function searchWithAi(
                   `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
                   "Similarity rules: stay close in category, style, intended use, and price band when the seed price is known. Prefer neighboring brands/materials/finishes over unrelated categories.",
                   "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
-                  "For each idea, whyItFits should briefly say how it relates to the seed (and the original shopper request when provided). url MUST be a real https product page on an official brand site or major retailer. Prefer specific product pages you are confident exist; if unsure, use a well-formed retailer search URL. Never invent fake URLs. Include storeName. For imageUrl, include a real https product photo URL when possible; omit rather than invent a broken host.",
+                  "For each idea, whyItFits should briefly say how it relates to the seed (and the original shopper request when provided). url MUST be a concrete https product-detail page (PDP / SKU) on an official brand site or major retailer — examples: amazon.com/dp/ASIN, nordstrom.com/s/slug/id, target.com/p/.../A-..., sephora.com/product/..., brand.com/products/.... NEVER return retailer search/results URLs (amazon.com/s?k=..., etsy.com/search, nordstrom.com/sr?keyword=, target.com/s?searchTerm=, google shopping, etc.). If you are not confident a specific product page exists, omit url and storeName entirely rather than inventing a search link or fake PDP. Include storeName only when url is a real product page. For imageUrl, include a real https product photo URL when possible; omit rather than invent a broken host.",
                 ].join(" ")
               : [
                   "You personalize gift ideas for a real person described in the request.",
@@ -142,7 +142,7 @@ async function searchWithAi(
                         'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
                         `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete, varied gift ideas with approximate USD prices tailored to that person. Cover a range of categories and price points so the shopper can browse multiple pages; avoid near-duplicates.`,
                       ].join(" "),
-                  "For each idea, whyItFits must reference something specific from the request when available. url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.). Prefer specific product pages you are confident exist; if unsure, use a well-formed retailer search URL (e.g. https://www.amazon.com/s?k=...). Never invent fake URLs. Include storeName. For imageUrl, when possible include a real https product photo URL from a known CDN; omit imageUrl rather than inventing a broken host.",
+                  "For each idea, whyItFits must reference something specific from the request when available. url MUST be a concrete https product-detail page (PDP / SKU) on an official brand site or major retailer (Amazon /dp/, Nordstrom /s/slug/id, Sephora /product/, Target /p/, brand.com/products/, etc.). NEVER use retailer search URLs (amazon.com/s?k=..., etsy.com/search?q=..., nordstrom.com/sr?keyword=, target.com/s?searchTerm=, google.com/search, shopping.google.com, etc.). If unsure a specific product page exists, omit url and storeName — never invent fake PDPs or fall back to search. Include storeName only with a real product url. For imageUrl, when possible include a real https product photo URL from a known CDN; omit imageUrl rather than inventing a broken host.",
                 ].join(" "),
           },
           {

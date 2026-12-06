@@ -7,10 +7,13 @@ export type GiftIdea = {
   tags: string[];
   occasions: string[];
   recipients: string[];
-  /** Real retailer product or search page where the gift can be bought. */
-  url: string;
+  /**
+   * Concrete retailer product-detail page (PDP / SKU) when available.
+   * Omit or leave empty rather than using a search-results URL.
+   */
+  url?: string;
   /** Display name for the store (e.g. Nordstrom, Amazon). */
-  storeName: string;
+  storeName?: string;
   /** HTTPS product photo URL when available. */
   imageUrl?: string;
 };
@@ -30,8 +33,10 @@ export type GiftResultIdea = {
   priceApprox: number;
   category: string;
   matchScore: number;
-  url: string;
-  storeName: string;
+  /** Concrete product page URL, or null when none could be validated. */
+  url: string | null;
+  /** Store label when a product URL is present. */
+  storeName: string | null;
   /** Sanitized HTTPS product photo, or null when missing/invalid. */
   imageUrl: string | null;
 };

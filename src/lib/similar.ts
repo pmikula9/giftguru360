@@ -1,3 +1,4 @@
+import { isSearchStyleUrl } from "./buy-links";
 import type { GiftResultIdea, SimilarGiftSeed } from "./types";
 
 export type { SimilarGiftSeed };
@@ -14,31 +15,13 @@ export function normalizeGiftTitle(name: string): string {
     .trim();
 }
 
-function isRetailerSearchUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    const path = parsed.pathname.toLowerCase();
-    if (path.includes("/s") || path.includes("/sr") || path.includes("/search")) {
-      return true;
-    }
-    return (
-      parsed.searchParams.has("k") ||
-      parsed.searchParams.has("keyword") ||
-      parsed.searchParams.has("q") ||
-      parsed.searchParams.has("query")
-    );
-  } catch {
-    return true;
-  }
-}
-
 /** Host + path identity for concrete product pages (not search URLs). */
 export function normalizeProductIdentity(url: string | undefined): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url);
     if (!/^https?:$/i.test(parsed.protocol)) return null;
-    if (isRetailerSearchUrl(url)) return null;
+    if (isSearchStyleUrl(url)) return null;
     const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
     const path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
     return `${host}${path}`;

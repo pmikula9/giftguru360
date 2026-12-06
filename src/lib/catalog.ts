@@ -2,7 +2,8 @@ import type { GiftIdea } from "./types";
 
 /**
  * Curated sample catalog for V1 — no API keys required.
- * Buy links are verified major-retailer product/category/search pages (HTTP 200).
+ * Buy links are concrete product-detail pages (PDP / SKU) on major retailers
+ * or brand sites — never retailer search/results URLs.
  * imageUrl values are verified HTTPS Unsplash product photos (HTTP 200).
  */
 export const GIFT_CATALOG: GiftIdea[] = [
@@ -16,7 +17,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cashmere", "european", "fashion", "luxury", "soft", "winter", "italy"],
     occasions: ["christmas", "birthday", "anniversary", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
-    url: "https://www.nordstrom.com/sr?keyword=italian%20cashmere%20wrap",
+    url: "https://www.nordstrom.com/s/pure-cashmere-feather-light-maxi-wrap-stole/8889640",
     storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1601924994987-69e26d50dc26?auto=format&fit=crop&w=240&h=240&q=80",
@@ -31,7 +32,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["china", "porcelain", "european", "france", "tea", "elegant", "home"],
     occasions: ["christmas", "anniversary", "housewarming", "holiday"],
     recipients: ["wife", "partner", "mom", "friend"],
-    url: "https://www.amazon.com/s?k=limoges+porcelain+tea+set",
+    url: "https://www.amazon.com/Authentic-Porcelain-Painted-Limoges-Boxes/dp/B08LMHVVMT",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1578749556568-bc2c40e68b61?auto=format&fit=crop&w=240&h=240&q=80",
@@ -46,7 +47,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["silk", "scarf", "european", "fashion", "luxury", "france", "accessory"],
     occasions: ["christmas", "birthday", "anniversary", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
-    url: "https://www.nordstrom.com/sr?keyword=silk%20scarf",
+    url: "https://www.nordstrom.com/s/floral-bouquet-silk-square-scarf/8911428",
     storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1583292650898-7d22cd27ca6f?auto=format&fit=crop&w=240&h=240&q=80",
@@ -61,8 +62,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cashmere", "sweater", "european", "scotland", "fashion", "winter", "luxury"],
     occasions: ["christmas", "birthday", "holiday", "winter"],
     recipients: ["wife", "partner", "girlfriend", "husband", "dad"],
-    url: "https://www.amazon.com/s?k=scottish+cashmere+crewneck+sweater",
-    storeName: "Amazon",
+    url: "https://www.quince.com/men/mongolian-cashmere-crewneck-sweater",
+    storeName: "Quince",
     imageUrl:
       "https://images.unsplash.com/photo-1434389677669-e08b4cac3105?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -76,8 +77,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["china", "bone china", "english", "european", "dinner", "home", "elegant"],
     occasions: ["christmas", "housewarming", "anniversary", "holiday"],
     recipients: ["wife", "partner", "mom", "couple"],
-    url: "https://www.amazon.com/s?k=english+bone+china+dinner+plates",
-    storeName: "Amazon",
+    url: "https://www.wedgwood.com/en-us/products/gio-dinner-plate",
+    storeName: "Wedgwood",
     imageUrl:
       "https://images.unsplash.com/photo-1610701596007-11502861dcfa?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -91,7 +92,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["leather", "tote", "italian", "european", "fashion", "bag", "luxury"],
     occasions: ["christmas", "birthday", "anniversary", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
-    url: "https://www.nordstrom.com/sr?keyword=italian%20leather%20tote",
+    url: "https://www.nordstrom.com/s/madewell-the-transport-medium-tote/5465196",
     storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1590874103328-eac38a683ce7?auto=format&fit=crop&w=240&h=240&q=80",
@@ -106,7 +107,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["perfume", "fragrance", "european", "beauty", "luxury", "france"],
     occasions: ["christmas", "birthday", "anniversary", "valentine", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom", "sister"],
-    url: "https://www.sephora.com/search?keyword=byredo%20perfume",
+    url: "https://www.sephora.com/product/mojave-ghost-eau-de-parfum-P519901",
     storeName: "Sephora",
     imageUrl:
       "https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=240&h=240&q=80",
@@ -136,7 +137,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["watch", "swiss", "european", "fashion", "luxury", "minimal", "accessory"],
     occasions: ["christmas", "anniversary", "birthday", "holiday"],
     recipients: ["wife", "partner", "husband", "dad", "girlfriend"],
-    url: "https://nomos-glashuette.com/en/watches",
+    url: "https://nomos-glashuette.com/en/tangente/tangente-101",
     storeName: "NOMOS",
     imageUrl:
       "https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&w=240&h=240&q=80",
@@ -151,8 +152,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cashmere", "blanket", "throw", "home", "cozy", "winter", "luxury"],
     occasions: ["christmas", "housewarming", "holiday", "winter"],
     recipients: ["wife", "partner", "mom", "friend", "couple"],
-    url: "https://www.target.com/s?searchTerm=cashmere%20throw",
-    storeName: "Target",
+    url: "https://www.nordstrom.com/s/remi-cashmere-throw/8141098",
+    storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1580301762395-21ce84d00bc6?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -166,8 +167,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cooking", "italian", "european", "experience", "food", "date"],
     occasions: ["christmas", "anniversary", "birthday", "valentine", "holiday"],
     recipients: ["wife", "partner", "couple", "girlfriend"],
-    url: "https://www.airbnb.com/s/experiences?refinement_paths%5B%5D=%2Fexperiences&query=Italian%20cooking%20class",
-    storeName: "Airbnb",
+    // No stable single-SKU booking page — omit Buy rather than link a search.
     imageUrl:
       "https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -181,8 +181,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["pearl", "earrings", "jewelry", "elegant", "fashion", "classic"],
     occasions: ["christmas", "anniversary", "birthday", "valentine", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "mom"],
-    url: "https://www.amazon.com/s?k=cultured+pearl+drop+earrings",
-    storeName: "Amazon",
+    url: "https://www.bluenile.com/jewelry/earrings/cultured-freshwater-pearl-drop-earrings-in-14k-white-gold_75882",
+    storeName: "Blue Nile",
     imageUrl:
       "https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -226,7 +226,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["sneakers", "shoes", "fashion", "european", "leather", "designer"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["wife", "partner", "girlfriend", "husband", "teen"],
-    url: "https://www.nordstrom.com/sr?keyword=designer%20leather%20sneakers",
+    url: "https://www.nordstrom.com/s/common-projects-original-achilles-sneaker-men/4976450",
     storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1549298916-b41d501d3772?auto=format&fit=crop&w=240&h=240&q=80",
@@ -241,7 +241,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["art", "print", "home", "culture", "travel", "decor"],
     occasions: ["christmas", "housewarming", "birthday", "holiday"],
     recipients: ["wife", "partner", "friend", "mom"],
-    url: "https://www.amazon.com/s?k=framed+gallery+art+print",
+    url: "https://www.amazon.com/Framed-Gallery-Wall-Americanflat-White/dp/B08C6VZYZR",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1579783902614-a3fb3927b6a5?auto=format&fit=crop&w=240&h=240&q=80",
@@ -256,8 +256,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["headphones", "tech", "travel", "audio", "practical"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["husband", "wife", "partner", "dad", "friend"],
-    url: "https://www.amazon.com/s?k=bose+quietcomfort+headphones",
-    storeName: "Amazon",
+    url: "https://www.bose.com/en_us/products/headphones/over_ear_headphones/quietcomfort-headphones.html",
+    storeName: "Bose",
     imageUrl:
       "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -266,12 +266,12 @@ export const GIFT_CATALOG: GiftIdea[] = [
     name: "Junior Robotics Starter Kit",
     whyItFits:
       "Hands-on STEM fun that lasts past the wrapping paper — great for curious kids.",
-    priceApprox: 89,
+    priceApprox: 399,
     category: "Kids",
     tags: ["kids", "stem", "robotics", "toys", "learning", "fun"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["child", "kid", "son", "daughter", "nephew", "niece"],
-    url: "https://www.amazon.com/s?k=junior+robotics+kit+for+kids",
+    url: "https://www.amazon.com/LEGO-Education-Spike-Prime-Set/dp/B07QN7ZJF9",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=240&h=240&q=80",
@@ -286,8 +286,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["golf", "sports", "experience", "outdoor", "lesson"],
     occasions: ["christmas", "birthday", "fathers day", "holiday"],
     recipients: ["dad", "husband", "partner", "brother"],
-    url: "https://www.amazon.com/s?k=private+golf+lesson+gift+certificate",
-    storeName: "Amazon",
+    // Local lesson packages vary — omit Buy rather than a gift-certificate search.
     imageUrl:
       "https://images.unsplash.com/photo-1535131749006-b7f58c99034b?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -301,8 +300,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["golf", "sports", "tech", "outdoor", "gadget"],
     occasions: ["christmas", "birthday", "fathers day", "holiday"],
     recipients: ["dad", "husband", "partner", "brother", "friend"],
-    url: "https://www.amazon.com/s?k=golf+rangefinder",
-    storeName: "Amazon",
+    url: "https://www.bushnellgolf.com/products/tour-v5",
+    storeName: "Bushnell",
     imageUrl:
       "https://images.unsplash.com/photo-1535131749006-b7f58c99034b?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -316,7 +315,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["coffee", "kitchen", "cozy", "brewing", "home"],
     occasions: ["christmas", "birthday", "housewarming", "holiday", "fathers day"],
     recipients: ["dad", "husband", "partner", "friend", "brother", "mom"],
-    url: "https://www.williams-sonoma.com/search/results.html?words=pour%20over%20coffee",
+    url: "https://www.williams-sonoma.com/products/chemex-wood-collar-glass-coffeemaker/",
     storeName: "Williams Sonoma",
     imageUrl:
       "https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=240&h=240&q=80",
@@ -331,8 +330,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["gardening", "plants", "herbs", "cozy", "home", "practical"],
     occasions: ["christmas", "birthday", "mothers day", "housewarming", "holiday"],
     recipients: ["mom", "wife", "partner", "friend", "sister"],
-    url: "https://www.amazon.com/s?k=indoor+herb+garden+kit",
-    storeName: "Amazon",
+    url: "https://www.target.com/p/modern-sprout-basil-green-pint-jar-grow-kit/-/A-92774377",
+    storeName: "Target",
     imageUrl:
       "https://images.unsplash.com/photo-1466692476866-aef61467a095?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -346,7 +345,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cozy", "home", "blanket", "soft", "practical", "winter"],
     occasions: ["christmas", "birthday", "mothers day", "holiday", "housewarming"],
     recipients: ["mom", "wife", "partner", "friend", "sister", "dad"],
-    url: "https://www.target.com/s?searchTerm=throw%20blanket",
+    url: "https://www.target.com/p/threshold-designed-with-studio-mcgee-chenille-throw-blanket/-/A-87946548",
     storeName: "Target",
     imageUrl:
       "https://images.unsplash.com/photo-1584100936595-c0654b55a2e6?auto=format&fit=crop&w=240&h=240&q=80",
@@ -361,7 +360,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["china", "ceramic", "vase", "home", "decor", "artisan"],
     occasions: ["christmas", "housewarming", "birthday", "holiday"],
     recipients: ["wife", "mom", "friend", "partner"],
-    url: "https://www.target.com/s?searchTerm=ceramic%20vase",
+    url: "https://www.target.com/p/coral-ceramic-vase-threshold-8482-designed-with-studio-mcgee/-/A-94746947",
     storeName: "Target",
     imageUrl:
       "https://images.unsplash.com/photo-1565193566173-7a0ee3dbe261?auto=format&fit=crop&w=240&h=240&q=80",
@@ -376,7 +375,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cashmere", "socks", "cozy", "winter", "fashion", "luxury"],
     occasions: ["christmas", "birthday", "holiday", "winter"],
     recipients: ["wife", "partner", "mom", "girlfriend", "sister"],
-    url: "https://www.nordstrom.com/sr?keyword=cashmere%20socks",
+    url: "https://www.nordstrom.com/s/barefoot-dreams-cozychic-socks/4560486",
     storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1586350977771-b3b0abd50c82?auto=format&fit=crop&w=240&h=240&q=80",
@@ -391,7 +390,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["travel", "journal", "leather", "writing", "culture", "gift"],
     occasions: ["christmas", "birthday", "holiday"],
     recipients: ["wife", "partner", "friend", "mom", "dad"],
-    url: "https://www.amazon.com/s?k=leather+travel+journal",
+    url: "https://www.amazon.com/Wanderings-Travelers-Notebook-Handcrafted-Genuine/dp/B07JNPNKKJ",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=240&h=240&q=80",
@@ -406,8 +405,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["coffee", "espresso", "kitchen", "home", "luxury"],
     occasions: ["christmas", "birthday", "housewarming", "holiday", "anniversary"],
     recipients: ["dad", "husband", "partner", "wife", "friend"],
-    url: "https://www.williams-sonoma.com/search/results.html?words=espresso%20machine",
-    storeName: "Williams Sonoma",
+    url: "https://www.breville.com/us/en/products/espresso/bes870.html",
+    storeName: "Breville",
     imageUrl:
       "https://images.unsplash.com/photo-1517668808822-9ebb02f2a0e6?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -421,7 +420,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["skincare", "beauty", "self-care", "luxury", "spa"],
     occasions: ["christmas", "birthday", "mothers day", "valentine", "holiday"],
     recipients: ["wife", "partner", "mom", "girlfriend", "sister"],
-    url: "https://www.sephora.com/search?keyword=skincare%20set",
+    url: "https://www.sephora.com/product/the-ordinary-the-ordinary-skincare-set-P480055",
     storeName: "Sephora",
     imageUrl:
       "https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=240&h=240&q=80",
@@ -436,7 +435,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["speaker", "tech", "music", "travel", "practical", "fun"],
     occasions: ["christmas", "birthday", "holiday", "housewarming"],
     recipients: ["dad", "husband", "partner", "friend", "teen", "brother"],
-    url: "https://www.amazon.com/s?k=portable+bluetooth+speaker",
+    url: "https://www.amazon.com/dp/B0D6WD2QSQ",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1608043152269-423dbba4e7e1?auto=format&fit=crop&w=240&h=240&q=80",
@@ -451,7 +450,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["linen", "robe", "european", "home", "cozy", "luxury", "spa"],
     occasions: ["christmas", "birthday", "anniversary", "holiday", "mothers day"],
     recipients: ["wife", "partner", "mom", "girlfriend"],
-    url: "https://www.nordstrom.com/sr?keyword=linen%20robe",
+    url: "https://www.nordstrom.com/s/parachute-linen-robe/6682734",
     storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1631889993959-41b4e9c6e3c5?auto=format&fit=crop&w=240&h=240&q=80",
@@ -466,7 +465,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["tea", "subscription", "china", "cozy", "food", "drink"],
     occasions: ["christmas", "birthday", "mothers day", "holiday", "housewarming"],
     recipients: ["mom", "wife", "partner", "friend", "sister"],
-    url: "https://www.amazon.com/s?k=tea+subscription+box",
+    url: "https://www.amazon.com/Tea-Runners-Original-Box/dp/B07DX25MZK",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1564890367538-4652c4d4f8f0?auto=format&fit=crop&w=240&h=240&q=80",
@@ -481,8 +480,8 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["hiking", "outdoor", "sports", "travel", "practical"],
     occasions: ["christmas", "birthday", "fathers day", "holiday"],
     recipients: ["dad", "husband", "partner", "friend", "brother"],
-    url: "https://www.amazon.com/s?k=carbon+fiber+hiking+poles",
-    storeName: "Amazon",
+    url: "https://www.blackdiamondequipment.com/en_US/product/distance-carbon-z-trekking-poles/",
+    storeName: "Black Diamond",
     imageUrl:
       "https://images.unsplash.com/photo-1551632811-561732d1e306?auto=format&fit=crop&w=240&h=240&q=80",
   },
@@ -496,7 +495,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["candles", "home", "cozy", "scent", "decor", "practical"],
     occasions: ["christmas", "birthday", "housewarming", "holiday", "mothers day"],
     recipients: ["mom", "wife", "partner", "friend", "sister"],
-    url: "https://www.target.com/s?searchTerm=scented%20candle%20set",
+    url: "https://www.target.com/p/3pk-milky-glass-everyday-fragrances-candle-gift-set-jar-candle-threshold-8482/-/A-90043324",
     storeName: "Target",
     imageUrl:
       "https://images.unsplash.com/photo-1602602670216-724aaae8bf7d?auto=format&fit=crop&w=240&h=240&q=80",
@@ -511,7 +510,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["cookbook", "european", "food", "cooking", "culture", "home"],
     occasions: ["christmas", "birthday", "housewarming", "holiday"],
     recipients: ["wife", "partner", "mom", "friend", "dad"],
-    url: "https://www.amazon.com/s?k=european+cookbook",
+    url: "https://www.amazon.com/Essentials-Classic-Italian-Cooking-Anniversary/dp/0593534328",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=240&h=240&q=80",
@@ -526,7 +525,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["silk", "pillowcase", "beauty", "home", "cozy", "luxury"],
     occasions: ["christmas", "birthday", "holiday", "mothers day", "valentine"],
     recipients: ["wife", "partner", "mom", "girlfriend", "sister"],
-    url: "https://www.nordstrom.com/sr?keyword=silk%20pillowcase",
+    url: "https://www.nordstrom.com/s/slip-silk-pillowcase/4658937",
     storeName: "Nordstrom",
     imageUrl:
       "https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&w=240&h=240&q=80",
@@ -541,7 +540,7 @@ export const GIFT_CATALOG: GiftIdea[] = [
     tags: ["lamp", "home", "desk", "decor", "practical", "reading"],
     occasions: ["christmas", "birthday", "housewarming", "holiday"],
     recipients: ["dad", "husband", "partner", "friend", "mom", "wife"],
-    url: "https://www.amazon.com/s?k=brass+desk+lamp",
+    url: "https://www.amazon.com/Globe-Electric-52887-Tacoma-1-Light/dp/B08GDW5JYF",
     storeName: "Amazon",
     imageUrl:
       "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=240&h=240&q=80",
