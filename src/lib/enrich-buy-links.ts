@@ -51,9 +51,3 @@ export function mapIdeasWithReliableBuyLinks(
 
   return mapped.slice(0, poolSize);
 }
-
-/** Share of ideas that have a concrete Buy URL (0–1). */
-export function buyLinkCoverage(ideas: GiftResultIdea[]): number {
-  if (!ideas.length) return 0;
-  return ideas.filter((idea) => Boolean(idea.url)).length / ideas.length;
-}

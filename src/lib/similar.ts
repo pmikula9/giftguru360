@@ -335,3 +335,96 @@ export function tokenizeSimilarity(text: string): string[] {
     .split(/[^a-z0-9]+/)
     .filter((t) => t.length > 2);
 }
+
+/**
+ * Build a Find-similar prompt brief from the idea itself.
+ * Title, why-it-fits, category/genre, and price band are enough — a Buy/PDP
+ * URL or image is never required to seed alternatives.
+ */
+export function buildSimilarSeedBrief(seed: SimilarGiftSeed): string {
+  const genre = resolveGenreSignature(seed);
+  const band = priceBand(seed.priceApprox);
+  const lines = [
+    `Selected idea (seed alternatives from these attributes — a product page is NOT required):`,
+    `- Title: ${seed.name}`,
+    seed.whyItFits ? `- Why it fits: ${seed.whyItFits}` : null,
+    seed.category || genre.category
+      ? `- Category/genre: ${seed.category || genre.category}`
+      : null,
+    genre.productType ? `- Product type lane: ${genre.productType}` : null,
+    typeof seed.priceApprox === "number" && seed.priceApprox > 0
+      ? `- Approx price: $${Math.round(seed.priceApprox)}${
+          band ? ` (prefer nearby band ~$${Math.round(band.min)}–$${Math.round(band.max)})` : ""
+        }`
+      : null,
+    seed.url
+      ? `- Optional product page (identity only; do not require it): ${seed.url}`
+      : `- Product page: none — invent similar alternatives from the title/why/category/price above`,
+    seed.id ? `- Seed id (exclude exact match): ${seed.id}` : null,
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+const SIMILAR_NAME_MODIFIERS = [
+  "Refined",
+  "Artisan",
+  "Heritage",
+  "Modern",
+  "Travel-ready",
+  "Everyday",
+  "Statement",
+  "Compact",
+  "Elevated",
+  "Hand-finished",
+  "Classic",
+  "Lightweight",
+];
+
+/**
+ * Last-resort similar ideas invented from the seed text alone when AI is down
+ * and the sample catalog has nothing in the same genre. No Buy URLs — idea
+ * cards stay visible; Find similar still returns same-lane alternatives.
+ */
+export function inventSimilarIdeasFromSeed(
+  seed: SimilarGiftSeed,
+  limit: number,
+): GiftResultIdea[] {
+  const genre = resolveGenreSignature(seed);
+  const category =
+    (seed.category || "").trim() ||
+    genre.category ||
+    genre.productType ||
+    "Gift";
+  const basePrice =
+    typeof seed.priceApprox === "number" && seed.priceApprox > 0
+      ? seed.priceApprox
+      : 75;
+  const core = seed.name.replace(/\s+/g, " ").trim();
+  const whyHint = (seed.whyItFits || "").trim();
+  const ideas: GiftResultIdea[] = [];
+
+  for (let i = 0; i < Math.min(limit, SIMILAR_NAME_MODIFIERS.length); i += 1) {
+    const modifier = SIMILAR_NAME_MODIFIERS[i];
+    const name = `${modifier} take on ${core}`.slice(0, 120);
+    if (isSameGiftIdentity({ name, id: `seed-alt-${i}` }, seed)) continue;
+    const priceApprox = Math.max(
+      15,
+      Math.round(basePrice * (0.7 + (i % 5) * 0.12)),
+    );
+    ideas.push({
+      id: `seed-alt-${i}-${normalizeGiftTitle(name).slice(0, 40).replace(/\s+/g, "-") || i}`,
+      name,
+      whyItFits: whyHint
+        ? `Same ${category.toLowerCase()} lane as ${core} — ${whyHint}`
+        : `A neighboring ${category.toLowerCase()} alternative to ${core} in a similar price band.`,
+      priceApprox,
+      category,
+      matchScore: Math.max(40, 78 - i * 3),
+      url: null,
+      storeName: null,
+      imageUrl: null,
+    });
+  }
+
+  return ideas;
+}

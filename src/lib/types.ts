@@ -51,6 +51,10 @@ export type SimilarGiftSeed = {
   category?: string;
   priceApprox?: number;
   whyItFits?: string;
+  /**
+   * Optional product-detail URL when known. Find similar must still work when
+   * this is missing — seed from name / whyItFits / category / price instead.
+   */
   url?: string;
 };
 

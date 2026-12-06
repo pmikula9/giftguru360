@@ -8,6 +8,7 @@ import {
   shapeIdeasForQuery,
 } from "./personalize";
 import {
+  buildSimilarSeedBrief,
   filterOutSeedMatches,
   filterToSameGenre,
   resolveGenreSignature,
@@ -29,10 +30,12 @@ import type {
  *
  * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. The AI invents unique gift
  * ideas from the shopper’s inputs — no fixed catalog allowlist. Sample catalog
- * is only a fallback when AI is missing or fails. Buy links attach only when a
- * real product-detail URL is available; otherwise Buy is hidden (never search URLs).
- * Both paths can return clarifying questions when the request is too generic.
- * “Find similar” skips clarification and excludes the seed item by title/id/product.
+ * is only a fallback when AI is missing or fails. Ideas always stay in results
+ * even when Buy/PDP is missing; Buy hides only when there is no validated PDP
+ * (never search URLs). “Find similar” seeds from the idea’s title / whyItFits /
+ * category / price band — a product page is not required — skips clarification,
+ * and excludes the seed by title/id/product. Both paths can return clarifying
+ * questions when the request is too generic.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
  */
 
@@ -57,7 +60,8 @@ function mapIdeas(ideas: AiIdeaInput[]): GiftSearchResult["ideas"] {
 
 const BUY_LINK_RULES = [
   "Buy links are optional. Only include url when you know a real retailer product-detail page (PDP) for that exact product.",
-  "Never invent, guess, or fabricate URLs. If unsure, omit url and storeName — the UI will hide Buy.",
+  "Never invent, guess, or fabricate URLs. If unsure, omit url and storeName — the UI will hide Buy, but the idea card must still be returned.",
+  "Never drop, skip, or withhold an idea because a product page is missing or weak — always keep the idea.",
   "Never use amazon.com/s?k=, etsy.com/search, nordstrom.com/sr, target.com/s?searchTerm=, google shopping, or any search/results URL.",
   "Do not map ideas onto a fixed catalog or reuse the same small set of SKUs across different shoppers.",
 ].join(" ");
@@ -133,10 +137,11 @@ async function searchWithAi(
             role: "system",
             content: similarTo
               ? [
-                  "You find gift alternatives that are closely related to a selected item.",
+                  "You find gift alternatives that are closely related to a selected idea.",
                   'Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}]}',
                   `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
-                  `HARD GENRE CONSTRAINT: every idea MUST stay in the same product genre/category as the seed (${similarTo.category || resolveGenreSignature(similarTo).category || "infer from seed name"}). Example: a skincare seed → only skincare/beauty-care products; never fashion, gadgets, jewelry, home decor, or other unrelated aisles.`,
+                  "SEEDING RULE: invent alternatives from the seed's title, whyItFits, category/genre, and price band. A Buy URL, image, or catalog id is NOT required — when those are missing, still return a full similar list from the idea text alone.",
+                  `HARD GENRE CONSTRAINT: every idea MUST stay in the same product genre/category as the seed (${similarTo.category || resolveGenreSignature(similarTo).category || "infer from seed name and whyItFits"}). Example: a skincare seed → only skincare/beauty-care products; never fashion, gadgets, jewelry, home decor, or other unrelated aisles.`,
                   "If the seed is a specific product type (skincare, perfume, headphones, watch, coffee, wine, golf), keep that type — do not substitute a different type inside a broad aisle (perfume is not a stand-in for skincare).",
                   "Within that genre, vary brand/material/finish/price band. Prefer neighboring options in the SAME lane over anything outside it.",
                   "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
@@ -163,7 +168,9 @@ async function searchWithAi(
           {
             role: "user",
             content: similarTo
-              ? `Find gifts similar to this selected item (but not the same item):\n${JSON.stringify(
+              ? `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
+                  similarTo,
+                )}\nSeed JSON: ${JSON.stringify(
                   similarTo,
                 )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
                   parsed,
