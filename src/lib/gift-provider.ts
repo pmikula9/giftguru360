@@ -1,6 +1,7 @@
 import { resolveBuyLink } from "./buy-links";
 import { sanitizeImageUrl } from "./image-urls";
 import { matchSampleCatalog } from "./match-gifts";
+import { RESULT_POOL_SIZE } from "./pagination";
 import { parseGiftQuery } from "./parse-query";
 import {
   buildClarifyingQuestions,
@@ -49,7 +50,7 @@ function normalizeQuestions(raw: unknown): string[] {
 }
 
 function mapIdeas(ideas: AiIdea[]): GiftSearchResult["ideas"] {
-  return ideas.slice(0, 6).map((idea, index) => {
+  return ideas.slice(0, RESULT_POOL_SIZE).map((idea, index) => {
     const name = idea.name || `Gift idea ${index + 1}`;
     const buy = resolveBuyLink({
       name,
@@ -94,7 +95,8 @@ async function searchWithAi(
       },
       body: JSON.stringify({
         model,
-        temperature: 0.4,
+        temperature: 0.45,
+        max_tokens: 8000,
         response_format: { type: "json_object" },
         messages: [
           {
@@ -103,10 +105,10 @@ async function searchWithAi(
               "You personalize gift ideas for a real person described in the request.",
               'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store","imageUrl":"https://..."}]}',
               forceResults
-                ? 'The user asked to see gift ideas now. Set status to "results" and return 4-6 concrete ideas even if the request is thin. Prefer broadly thoughtful gifts for the recipient when details are sparse; still keep whyItFits honest about limited info. Leave clarifyingQuestions empty.'
+                ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer broadly thoughtful gifts for the recipient when details are sparse; still keep whyItFits honest about limited info. Leave clarifyingQuestions empty.`
                 : [
                     'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
-                    'If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give 4-6 concrete gift ideas with approximate USD prices tailored to that person.',
+                    `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete, varied gift ideas with approximate USD prices tailored to that person. Cover a range of categories and price points so the shopper can browse multiple pages; avoid near-duplicates.`,
                   ].join(" "),
               "For each idea, whyItFits must reference something specific from the request when available. url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.). Prefer specific product pages you are confident exist; if unsure, use a well-formed retailer search URL (e.g. https://www.amazon.com/s?k=...). Never invent fake URLs. Include storeName. For imageUrl, when possible include a real https product photo URL from a known CDN; omit imageUrl rather than inventing a broken host.",
             ].join(" "),

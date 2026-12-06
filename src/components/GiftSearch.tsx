@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useId, useState } from "react";
+import { PAGE_SIZE } from "@/lib/pagination";
 import type { GiftSearchResult } from "@/lib/types";
 
 const EXAMPLE =
@@ -83,6 +84,7 @@ export function GiftSearch() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GiftSearchResult | null>(null);
   const [baseQuery, setBaseQuery] = useState("");
+  const [page, setPage] = useState(1);
 
   async function runSearch(nextQuery: string, options?: { forceResults?: boolean }) {
     const trimmed = nextQuery.trim();
@@ -112,11 +114,13 @@ export function GiftSearch() {
 
       if (!response.ok) {
         setResult(null);
+        setPage(1);
         setError(data.error || "Couldn’t find gifts right now.");
         return;
       }
 
       setResult(data);
+      setPage(1);
       if (data.status === "needs_clarification") {
         setBaseQuery(trimmed);
         setDetails("");
@@ -133,6 +137,7 @@ export function GiftSearch() {
       });
     } catch {
       setResult(null);
+      setPage(1);
       setError("Network hiccup — please try again.");
     } finally {
       setLoading(false);
@@ -159,6 +164,32 @@ export function GiftSearch() {
     result?.status === "needs_clarification" &&
     Array.isArray(result.clarifyingQuestions) &&
     result.clarifyingQuestions.length > 0;
+
+  const totalIdeas = result?.status === "results" ? result.ideas.length : 0;
+  const totalPages = Math.max(1, Math.ceil(totalIdeas / PAGE_SIZE));
+  const safePage = Math.min(Math.max(page, 1), totalPages);
+  const pageStart = totalIdeas ? (safePage - 1) * PAGE_SIZE : 0;
+  const pageIdeas =
+    result?.status === "results"
+      ? result.ideas.slice(pageStart, pageStart + PAGE_SIZE)
+      : [];
+  const rangeLabel =
+    totalIdeas === 0
+      ? null
+      : totalIdeas === 1
+        ? "Showing 1 idea"
+        : `Showing ${pageStart + 1}–${Math.min(pageStart + PAGE_SIZE, totalIdeas)} of ${totalIdeas}`;
+
+  function goToPage(next: number) {
+    const clamped = Math.min(Math.max(next, 1), totalPages);
+    setPage(clamped);
+    requestAnimationFrame(() => {
+      document.getElementById("gift-results")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  }
 
   return (
     <>
@@ -355,12 +386,18 @@ export function GiftSearch() {
                       Gift ideas
                     </p>
                     <h2 className="mt-2 font-[family-name:var(--font-fraunces)] text-3xl text-foam sm:text-4xl">
-                      {result.ideas.length
-                        ? result.ideas.length === 1
+                      {totalIdeas
+                        ? totalIdeas === 1
                           ? "1 idea that fits"
-                          : `${result.ideas.length} ideas that fit`
+                          : `${totalIdeas} ideas that fit`
                         : "No strong matches yet"}
                     </h2>
+                    {rangeLabel ? (
+                      <p className="mt-2 text-sm text-mist">
+                        {rangeLabel}
+                        {totalPages > 1 ? ` · Page ${safePage} of ${totalPages}` : null}
+                      </p>
+                    ) : null}
                   </div>
                   <p className="max-w-sm text-sm text-text-muted">
                     {result.provider === "sample"
@@ -391,9 +428,9 @@ export function GiftSearch() {
                 )}
 
                 <ul className="mt-8 grid list-none gap-4 p-0 sm:grid-cols-2">
-                  {result.ideas.map((idea, index) => (
+                  {pageIdeas.map((idea, index) => (
                     <li
-                      key={idea.id}
+                      key={`${idea.id}-${pageStart + index}`}
                       className="result-card fade p-5 sm:p-6"
                       style={{ animationDelay: `${0.08 * index}s` }}
                     >
@@ -429,7 +466,52 @@ export function GiftSearch() {
                   ))}
                 </ul>
 
-                {!result.ideas.length ? (
+                {totalPages > 1 ? (
+                  <nav
+                    className="pagination fade mt-10"
+                    aria-label="Gift idea pages"
+                  >
+                    <button
+                      type="button"
+                      className="pagination__btn"
+                      disabled={safePage <= 1}
+                      onClick={() => goToPage(safePage - 1)}
+                    >
+                      Previous
+                    </button>
+                    <div className="pagination__pages" role="list">
+                      {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                        (pageNum) => (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            role="listitem"
+                            className={
+                              pageNum === safePage
+                                ? "pagination__page pagination__page--current"
+                                : "pagination__page"
+                            }
+                            aria-current={pageNum === safePage ? "page" : undefined}
+                            aria-label={`Page ${pageNum}`}
+                            onClick={() => goToPage(pageNum)}
+                          >
+                            {pageNum}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="pagination__btn"
+                      disabled={safePage >= totalPages}
+                      onClick={() => goToPage(safePage + 1)}
+                    >
+                      Next
+                    </button>
+                  </nav>
+                ) : null}
+
+                {!totalIdeas ? (
                   <p className="mt-6 text-text-muted">
                     Try adding an occasion, who it’s for, a budget, or a few likes.
                   </p>
