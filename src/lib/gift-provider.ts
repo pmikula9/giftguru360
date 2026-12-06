@@ -1,3 +1,4 @@
+import { anglesFromQuery } from "./diversity";
 import { mapIdeasWithReliableBuyLinks, type AiIdeaInput } from "./enrich-buy-links";
 import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
 import { RESULT_POOL_SIZE } from "./pagination";
@@ -6,6 +7,7 @@ import {
   buildPersonalizationBrief,
   formatBriefForPrompt,
   shapeIdeasForQuery,
+  type PersonalizationBrief,
 } from "./personalize";
 import {
   buildSimilarSeedBrief,
@@ -22,6 +24,7 @@ import type {
   GiftSearchOptions,
   GiftSearchProvider,
   GiftSearchResult,
+  ParsedGiftQuery,
   SimilarGiftSeed,
 } from "./types";
 
@@ -82,6 +85,34 @@ const PERSONALIZATION_RULES = [
   "Set matchScore higher (85–100) for strong taste/budget/occasion alignment; lower (50–70) for looser fits.",
 ].join(" ");
 
+const DIVERSITY_CONTRACT = [
+  "DIVERSITY CONTRACT:",
+  "When the request lists multiple tastes/likes, treat each as an \"angle.\"",
+  "Across the full idea list, cover every listed angle at least twice when possible.",
+  "In the first ~10 ideas, include at least one idea primarily for each listed angle.",
+  "Do not return near-duplicates: same brand + same product type, or titles that only differ by color/size/adjective.",
+  "Prefer distinct product types within an angle (wrap ≠ sweater ≠ scarf) before repeating a type.",
+  'Add field "primaryAngle" on each idea: a short label copied from the shopper\'s tastes or a clear adjacent fit.',
+].join(" ");
+
+const IDEA_JSON_FIELDS =
+  '{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"primaryAngle":"taste-or-angle","imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}';
+
+function formatAnglesForPrompt(
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+): string {
+  const angles = anglesFromQuery(parsed, brief);
+  if (!angles.length) {
+    return "Angles to cover: (none listed — still vary product types and brands; set primaryAngle to a short fit label when useful).";
+  }
+  return [
+    `Angles to cover (from likes / freeform hints): ${JSON.stringify(angles)}`,
+    "For each idea set primaryAngle to one of these (or a clearly labeled adjacent fit).",
+    "Cover every listed angle in the first ~10 ideas when possible; avoid collapsing the whole list into one angle.",
+  ].join("\n");
+}
+
 function normalizeSeed(raw: SimilarGiftSeed | undefined): SimilarGiftSeed | null {
   if (!raw || typeof raw.name !== "string") return null;
   const name = raw.name.trim();
@@ -138,22 +169,23 @@ async function searchWithAi(
             content: similarTo
               ? [
                   "You find gift alternatives that are closely related to a selected idea.",
-                  'Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}]}',
+                  `Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[${IDEA_JSON_FIELDS}]}`,
                   `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
                   "SEEDING RULE: invent alternatives from the seed's title, whyItFits, category/genre, and price band. A Buy URL, image, or catalog id is NOT required — when those are missing, still return a full similar list from the idea text alone.",
                   `HARD GENRE CONSTRAINT: every idea MUST stay in the same product genre/category as the seed (${similarTo.category || resolveGenreSignature(similarTo).category || "infer from seed name and whyItFits"}). Example: a skincare seed → only skincare/beauty-care products; never fashion, gadgets, jewelry, home decor, or other unrelated aisles.`,
                   "If the seed is a specific product type (skincare, perfume, headphones, watch, coffee, wine, golf), keep that type — do not substitute a different type inside a broad aisle (perfume is not a stand-in for skincare).",
                   "Within that genre, vary brand/material/finish/price band. Prefer neighboring options in the SAME lane over anything outside it.",
                   "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
+                  "Do not return near-duplicates within the similar list: same brand + same product type, or titles that only differ by color/size/adjective.",
                   "For each idea, whyItFits should briefly say how it relates to the seed (same genre) AND echo concrete details from the original shopper request when provided (person, occasion, tastes, budget).",
-                  "Set each idea's category to the seed's category (or the same genre label).",
+                  "Set each idea's category to the seed's category (or the same genre label). Set primaryAngle to the seed's lane or a matching taste from the original request when useful.",
                   UNIQUENESS_RULES,
                   PERSONALIZATION_RULES,
                   BUY_LINK_RULES,
                 ].join("\n")
               : [
                   "You invent personalized gift ideas for a real person described in the request. Specific beats generic — use every useful detail the shopper typed.",
-                  'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}]}',
+                  `Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[${IDEA_JSON_FIELDS}]}`,
                   forceResults
                     ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer gifts that still respect any details present; keep whyItFits honest about limited info and never invent fake tastes. Leave clarifyingQuestions empty.`
                     : [
@@ -162,6 +194,7 @@ async function searchWithAi(
                       ].join(" "),
                   UNIQUENESS_RULES,
                   PERSONALIZATION_RULES,
+                  DIVERSITY_CONTRACT,
                   BUY_LINK_RULES,
                 ].join("\n"),
           },
@@ -174,10 +207,10 @@ async function searchWithAi(
                   similarTo,
                 )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
                   parsed,
-                )}\n${formatBriefForPrompt(brief)}`
+                )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`
               : `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\n${formatBriefForPrompt(
                   brief,
-                )}\nLocal specificity hint: ${
+                )}\n${formatAnglesForPrompt(parsed, brief)}\nLocal specificity hint: ${
                   isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
                 }\nforceResults: ${forceResults}`,
           },

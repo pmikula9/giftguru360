@@ -1,3 +1,4 @@
+import { applyDiversityRanking } from "./diversity";
 import type { GiftResultIdea, ParsedGiftQuery } from "./types";
 
 /** Bland marketing phrases that do not prove the idea fits *this* person. */
@@ -276,13 +277,15 @@ export function specificityBoost(
 }
 
 /**
- * Apply personalized why-copy and re-rank so specific matches float up.
+ * Apply personalized why-copy, specificity scoring, then soft diversity
+ * ranking (near-dupe collapse + first-page taste/brand coverage).
  */
 export function shapeIdeasForQuery(
   ideas: GiftResultIdea[],
   parsed: ParsedGiftQuery,
 ): GiftResultIdea[] {
-  return ideas
+  const brief = buildPersonalizationBrief(parsed);
+  const personalized = ideas
     .map((idea) => {
       const whyItFits = personalizeWhyItFits(idea.whyItFits, parsed, {
         productName: idea.name,
@@ -298,4 +301,6 @@ export function shapeIdeasForQuery(
       return { ...idea, whyItFits, matchScore };
     })
     .sort((a, b) => b.matchScore - a.matchScore);
+
+  return applyDiversityRanking(personalized, parsed, brief);
 }

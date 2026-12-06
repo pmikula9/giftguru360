@@ -41,6 +41,11 @@ export type GiftResultIdea = {
   storeName: string | null;
   /** Sanitized HTTPS product photo, or null when missing/invalid. */
   imageUrl: string | null;
+  /**
+   * Optional taste/angle this idea primarily serves (from Grok or inferred).
+   * Used for first-page taste-coverage ranking — never required to show a card.
+   */
+  primaryAngle?: string | null;
 };
 
 export type GiftSearchStatus = "results" | "needs_clarification";

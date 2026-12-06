@@ -2,7 +2,12 @@ import { resolveBuyLink } from "./buy-links";
 import { GIFT_CATALOG } from "./catalog";
 import { sanitizeImageUrl } from "./image-urls";
 import { RESULT_POOL_SIZE } from "./pagination";
-import { personalizeWhyItFits, specificityBoost } from "./personalize";
+import { applyDiversityRanking } from "./diversity";
+import {
+  buildPersonalizationBrief,
+  personalizeWhyItFits,
+  specificityBoost,
+} from "./personalize";
 import {
   inventSimilarIdeasFromSeed,
   isSameGenreFamily,
@@ -205,9 +210,10 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
     .sort((a, b) => b.matchScore - a.matchScore)
     .slice(0, RESULT_POOL_SIZE);
 
+  const brief = buildPersonalizationBrief(parsed);
   return {
     status: "results",
-    ideas: ranked,
+    ideas: applyDiversityRanking(ranked, parsed, brief),
     parsed,
     provider: "sample",
     note: "Sample catalog match — add an AI API key later for richer ideas.",
