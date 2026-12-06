@@ -24,6 +24,8 @@ export type ParsedGiftQuery = {
   recipient?: string;
   budgetMax?: number;
   likes: string[];
+  /** Things the shopper asked to skip (e.g. "avoid candles"). */
+  avoidances?: string[];
 };
 
 export type GiftResultIdea = {

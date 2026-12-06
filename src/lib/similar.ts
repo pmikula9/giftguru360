@@ -54,6 +54,266 @@ export function filterOutSeedMatches(
   return ideas.filter((idea) => !isSameGiftIdentity(idea, seed));
 }
 
+/** Normalize storefront category labels into a stable genre key. */
+export function normalizeGenreCategory(category: string | undefined): string {
+  const raw = (category || "").trim().toLowerCase();
+  if (!raw) return "";
+  if (raw.includes("food") || raw.includes("drink")) return "food-drink";
+  if (raw.includes("beauty") || raw.includes("skincare") || raw.includes("fragrance")) {
+    return "beauty";
+  }
+  if (raw.includes("fashion") || raw.includes("apparel") || raw.includes("clothing")) {
+    return "fashion";
+  }
+  if (raw.includes("accessor")) return "accessories";
+  if (raw.includes("jewel")) return "jewelry";
+  if (raw.includes("tech") || raw.includes("gadget") || raw.includes("electronic")) {
+    return "tech";
+  }
+  if (raw.includes("kitchen") || raw.includes("cook")) return "kitchen";
+  if (raw.includes("home") || raw.includes("decor")) return "home";
+  if (raw.includes("sport") || raw.includes("fitness") || raw.includes("outdoor")) {
+    return "sports";
+  }
+  if (raw.includes("experience") || raw.includes("class") || raw.includes("ticket")) {
+    return "experience";
+  }
+  if (raw.includes("book")) return "books";
+  if (raw.includes("kid") || raw.includes("toy") || raw.includes("child")) return "kids";
+  if (raw.includes("stationer") || raw.includes("journal") || raw.includes("paper")) {
+    return "stationery";
+  }
+  return raw.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+/**
+ * Finer product-type family inside a category (e.g. Beauty → skincare vs fragrance).
+ * Used so Find similar stays in the same product lane, not just the broad aisle.
+ */
+const PRODUCT_TYPE_HINTS: Array<{ type: string; patterns: RegExp[] }> = [
+  {
+    type: "skincare",
+    patterns: [
+      /\bskincare\b/i,
+      /\bskin\s*care\b/i,
+      /\bserums?\b/i,
+      /\bmoisturizers?\b/i,
+      /\bcleansers?\b/i,
+      /\btoners?\b/i,
+      /\bretinol\b/i,
+      /\bface\s*masks?\b/i,
+    ],
+  },
+  {
+    type: "fragrance",
+    patterns: [
+      /\bperfumes?\b/i,
+      /\bfragrances?\b/i,
+      /\bcolognes?\b/i,
+      /\beau\s*de\b/i,
+    ],
+  },
+  {
+    type: "watch",
+    patterns: [/\bwatches?\b/i, /\btimepieces?\b/i],
+  },
+  {
+    type: "bag",
+    patterns: [/\btotes?\b/i, /\bhandbags?\b/i, /\bpurses?\b/i, /\bbackpacks?\b/i, /\bbriefcases?\b/i],
+  },
+  {
+    type: "cashmere",
+    patterns: [/\bcashmere\b/i],
+  },
+  {
+    type: "china",
+    patterns: [/\bchina\b/i, /\bporcelain\b/i, /\bdinner\s*plates?\b/i, /\btea\s*sets?\b/i],
+  },
+  {
+    type: "headphones",
+    patterns: [/\bheadphones?\b/i, /\bearbuds?\b/i, /\bearphones?\b/i],
+  },
+  {
+    type: "coffee",
+    patterns: [/\bcoffee\b/i, /\bespresso\b/i],
+  },
+  {
+    type: "wine",
+    patterns: [/\bwines?\b/i, /\bchampagnes?\b/i],
+  },
+  {
+    type: "golf",
+    patterns: [/\bgolf\b/i],
+  },
+  {
+    type: "jewelry",
+    patterns: [/\bearrings?\b/i, /\bnecklaces?\b/i, /\bbracelets?\b/i, /\brings?\b/i, /\bpearls?\b/i],
+  },
+];
+
+function haystackForGenre(item: {
+  name?: string;
+  category?: string;
+  whyItFits?: string;
+  tags?: string[];
+}): string {
+  return [item.name, item.category, item.whyItFits, ...(item.tags || [])]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function inferProductType(item: {
+  name?: string;
+  category?: string;
+  whyItFits?: string;
+  tags?: string[];
+}): string | null {
+  const hay = haystackForGenre(item);
+  for (const entry of PRODUCT_TYPE_HINTS) {
+    if (entry.patterns.some((p) => p.test(hay))) return entry.type;
+  }
+  return null;
+}
+
+export type GenreSignature = {
+  category: string;
+  productType: string | null;
+};
+
+/** Resolve the genre lane a seed or candidate must stay inside. */
+export function resolveGenreSignature(item: {
+  name?: string;
+  category?: string;
+  whyItFits?: string;
+  tags?: string[];
+}): GenreSignature {
+  let category = normalizeGenreCategory(item.category);
+  const productType = inferProductType(item);
+
+  // If category was missing, infer a broad aisle from product type.
+  if (!category && productType) {
+    if (productType === "skincare" || productType === "fragrance") category = "beauty";
+    else if (productType === "watch" || productType === "bag" || productType === "cashmere") {
+      category = productType === "watch" ? "accessories" : "fashion";
+    } else if (productType === "headphones") category = "tech";
+    else if (productType === "coffee" || productType === "wine") category = "food-drink";
+    else if (productType === "golf") category = "sports";
+    else if (productType === "jewelry") category = "jewelry";
+    else if (productType === "china") category = "home";
+  }
+
+  return { category, productType };
+}
+
+/**
+ * Product types that must not mix inside the same aisle
+ * (skincare ≠ perfume; headphones ≠ unrelated tech gadgets).
+ * Material cues like "cashmere" stay soft — category match is enough.
+ */
+const STRICT_PRODUCT_TYPES = new Set([
+  "skincare",
+  "fragrance",
+  "headphones",
+  "watch",
+  "golf",
+  "coffee",
+  "wine",
+]);
+
+export type SameGenreOptions = {
+  /**
+   * When true (default), strict product types (skincare, fragrance, …) must match.
+   * Set false to relax to category-only — used as a thin-catalog fallback.
+   */
+  requireProductType?: boolean;
+};
+
+/**
+ * Hard same-genre check for Find similar:
+ * - same category/aisle when known (Fashion stays Fashion, not Tech)
+ * - for strict product types (skincare, fragrance, …), candidate must share that type
+ */
+export function isSameGenreFamily(
+  seed: SimilarGiftSeed & { tags?: string[] },
+  candidate: {
+    name: string;
+    category?: string;
+    whyItFits?: string;
+    tags?: string[];
+  },
+  options?: SameGenreOptions,
+): boolean {
+  const requireProductType = options?.requireProductType !== false;
+  const seedGenre = resolveGenreSignature(seed);
+  const candGenre = resolveGenreSignature(candidate);
+
+  if (seedGenre.category && candGenre.category) {
+    if (seedGenre.category !== candGenre.category) return false;
+  } else if (seedGenre.category && !candGenre.category) {
+    return false;
+  }
+
+  // Always block conflicting strict types (skincare ≠ fragrance), even on
+  // category-only fallback — never treat perfume as a skincare stand-in.
+  if (
+    seedGenre.productType &&
+    candGenre.productType &&
+    STRICT_PRODUCT_TYPES.has(seedGenre.productType) &&
+    STRICT_PRODUCT_TYPES.has(candGenre.productType) &&
+    seedGenre.productType !== candGenre.productType
+  ) {
+    return false;
+  }
+
+  if (
+    requireProductType &&
+    seedGenre.productType &&
+    STRICT_PRODUCT_TYPES.has(seedGenre.productType)
+  ) {
+    // Strict mode: candidate must share the typed lane (not merely same aisle).
+    if (candGenre.productType !== seedGenre.productType) return false;
+  }
+
+  // If we still have no category and no product type on the seed, allow
+  // token-overlap paths to decide (score layer); do not hard-block.
+  if (!seedGenre.category && !seedGenre.productType) return true;
+
+  return true;
+}
+
+/** Drop Find-similar ideas that left the seed's genre/category lane. */
+export function filterToSameGenre(
+  ideas: GiftResultIdea[],
+  seed: SimilarGiftSeed,
+  options?: SameGenreOptions,
+): GiftResultIdea[] {
+  const strict = ideas.filter((idea) =>
+    isSameGenreFamily(
+      seed,
+      {
+        name: idea.name,
+        category: idea.category,
+        whyItFits: idea.whyItFits,
+      },
+      { requireProductType: options?.requireProductType !== false },
+    ),
+  );
+  if (strict.length || options?.requireProductType === false) return strict;
+
+  // Thin result set: keep same category aisle, still never cross genres.
+  return ideas.filter((idea) =>
+    isSameGenreFamily(
+      seed,
+      {
+        name: idea.name,
+        category: idea.category,
+        whyItFits: idea.whyItFits,
+      },
+      { requireProductType: false },
+    ),
+  );
+}
+
 /** Soft price band around a known price (±50%, at least ±$25). */
 export function priceBand(priceApprox: number | undefined): {
   min: number;
