@@ -18,6 +18,13 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 3. Specific requests return personalized ideas from AI (when `GIFTGURU_AI_API_KEY` is set) or a curated sample catalog.
 4. Results show a product photo, why it fits, approximate price, and a **Buy** link to a concrete product-detail page (never a store search/results URL). AI picks from a verified product catalog so most cards keep a working Buy button; if no product page is available, Buy is hidden.
 5. Each idea has **Find similar** — returns closely related alternatives (category, style, use, nearby price) while excluding the exact same item.
+6. When signed in (private Cursor app), open **People** to create profiles for people you buy gifts for, then tap **Save to list** on any idea (including Find similar results) to keep title, photo, buy link, price, and notes on that person’s list.
+
+## People profiles & saved lists
+
+- Sign-in comes from the published app’s Cursor gate — no separate login system.
+- Profiles store name, relationship, occasions, interests, and notes.
+- Saved gifts are keyed to your Cursor identity (`sub`) and survive reloads via Postgres (`DATABASE_URL` on publish; local PGlite when unset).
 
 ## Plug in Grok (xAI)
 

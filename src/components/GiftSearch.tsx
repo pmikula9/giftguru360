@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, useId, useState } from "react";
+import { SaveToListDialog } from "@/components/SaveToListDialog";
+import { SiteHeader } from "@/components/SiteHeader";
 import { PAGE_SIZE } from "@/lib/pagination";
 import type { GiftResultIdea, GiftSearchResult } from "@/lib/types";
 
@@ -86,6 +88,7 @@ export function GiftSearch() {
   const [result, setResult] = useState<GiftSearchResult | null>(null);
   const [baseQuery, setBaseQuery] = useState("");
   const [page, setPage] = useState(1);
+  const [saveIdea, setSaveIdea] = useState<GiftResultIdea | null>(null);
 
   async function runSearch(
     nextQuery: string,
@@ -255,11 +258,7 @@ export function GiftSearch() {
           </svg>
         </div>
 
-        <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-6 sm:px-8">
-          <p className="font-[family-name:var(--font-fraunces)] text-sm tracking-[0.18em] text-champagne uppercase">
-            giftguru360.com
-          </p>
-        </header>
+        <SiteHeader active="search" />
 
         <div className="relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-5 pb-16 pt-10 sm:px-8">
           <p className="rise font-[family-name:var(--font-fraunces)] text-[clamp(2.75rem,9vw,5.5rem)] leading-[0.92] tracking-[-0.03em] text-foam">
@@ -505,6 +504,13 @@ export function GiftSearch() {
                                 ? "Searching…"
                                 : "Find similar"}
                             </button>
+                            <button
+                              type="button"
+                              className="save-btn inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-medium"
+                              onClick={() => setSaveIdea(idea)}
+                            >
+                              Save to list
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -571,6 +577,14 @@ export function GiftSearch() {
       <footer className="border-t border-white/10 px-5 py-8 text-center text-sm text-text-muted sm:px-8">
         GiftGuru360 · thoughtful ideas from plain-language requests
       </footer>
+
+      {saveIdea ? (
+        <SaveToListDialog
+          idea={saveIdea}
+          open
+          onClose={() => setSaveIdea(null)}
+        />
+      ) : null}
     </>
   );
 }
