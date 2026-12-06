@@ -4,6 +4,7 @@ import { sanitizeImageUrl } from "./image-urls";
 import { RESULT_POOL_SIZE } from "./pagination";
 import { personalizeWhyItFits, specificityBoost } from "./personalize";
 import {
+  inventSimilarIdeasFromSeed,
   isSameGenreFamily,
   isSameGiftIdentity,
   priceBand,
@@ -406,6 +407,29 @@ export function matchSimilarSampleCatalog(
     seed.category ||
     seedGenre.category ||
     "nearby";
+
+  // No same-genre catalog hits (common for unique AI ideas outside the sample
+  // list): invent alternatives from the seed title/why/category/price so Find
+  // similar never depends on a Buy/PDP URL or a fixed allowlist.
+  if (!ranked.length) {
+    const invented = inventSimilarIdeasFromSeed(seed, RESULT_POOL_SIZE).map(
+      (idea) => ({
+        ...idea,
+        whyItFits: personalizeWhyItFits(idea.whyItFits, parsed, {
+          productName: idea.name,
+          category: idea.category,
+        }),
+      }),
+    );
+    return {
+      status: "results",
+      ideas: invented,
+      parsed,
+      provider: "sample",
+      similarTo: { id: seed.id, name: seed.name },
+      note: `Similar ${lane} ideas to “${seed.name}” seeded from the idea itself (sample list had no same-genre matches).`,
+    };
+  }
 
   return {
     status: "results",

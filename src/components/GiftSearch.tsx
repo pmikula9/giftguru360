@@ -122,6 +122,8 @@ export function GiftSearch() {
         body: JSON.stringify({
           query: trimmed || similarTo?.name || "",
           forceResults: options?.forceResults === true,
+          // Seed from the idea itself (title / why / category / price). A Buy
+          // PDP URL is optional — Find similar must still work without one.
           similarTo: similarTo
             ? {
                 id: similarTo.id,
@@ -129,7 +131,7 @@ export function GiftSearch() {
                 category: similarTo.category,
                 priceApprox: similarTo.priceApprox,
                 whyItFits: similarTo.whyItFits,
-                url: similarTo.url ?? undefined,
+                ...(similarTo.url ? { url: similarTo.url } : {}),
               }
             : undefined,
         }),
