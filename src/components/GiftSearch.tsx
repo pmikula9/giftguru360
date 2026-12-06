@@ -2,7 +2,7 @@
 
 import { FormEvent, useId, useState } from "react";
 import { PAGE_SIZE } from "@/lib/pagination";
-import type { GiftSearchResult } from "@/lib/types";
+import type { GiftResultIdea, GiftSearchResult } from "@/lib/types";
 
 const EXAMPLE =
   "a christmas gift for my wife that is less than $900, she likes cashmere, china, european fashion";
@@ -81,14 +81,20 @@ export function GiftSearch() {
   const [query, setQuery] = useState("");
   const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
+  const [similarLoadingId, setSimilarLoadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GiftSearchResult | null>(null);
   const [baseQuery, setBaseQuery] = useState("");
   const [page, setPage] = useState(1);
 
-  async function runSearch(nextQuery: string, options?: { forceResults?: boolean }) {
+  async function runSearch(
+    nextQuery: string,
+    options?: { forceResults?: boolean; similarTo?: GiftResultIdea },
+  ) {
     const trimmed = nextQuery.trim();
-    if (!trimmed) {
+    const similarTo = options?.similarTo;
+
+    if (!similarTo && !trimmed) {
       setError("Tell me a little about who you’re shopping for.");
       return;
     }
@@ -99,6 +105,7 @@ export function GiftSearch() {
     }
 
     setLoading(true);
+    if (similarTo) setSimilarLoadingId(similarTo.id);
     setError(null);
 
     try {
@@ -106,8 +113,18 @@ export function GiftSearch() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          query: trimmed,
+          query: trimmed || similarTo?.name || "",
           forceResults: options?.forceResults === true,
+          similarTo: similarTo
+            ? {
+                id: similarTo.id,
+                name: similarTo.name,
+                category: similarTo.category,
+                priceApprox: similarTo.priceApprox,
+                whyItFits: similarTo.whyItFits,
+                url: similarTo.url,
+              }
+            : undefined,
         }),
       });
       const data = (await response.json()) as GiftSearchResult & { error?: string };
@@ -124,7 +141,7 @@ export function GiftSearch() {
       if (data.status === "needs_clarification") {
         setBaseQuery(trimmed);
         setDetails("");
-      } else {
+      } else if (!similarTo) {
         setQuery(trimmed);
         setBaseQuery(trimmed);
       }
@@ -141,7 +158,12 @@ export function GiftSearch() {
       setError("Network hiccup — please try again.");
     } finally {
       setLoading(false);
+      setSimilarLoadingId(null);
     }
+  }
+
+  function findSimilar(idea: GiftResultIdea) {
+    void runSearch(baseQuery || query, { similarTo: idea });
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -383,14 +405,20 @@ export function GiftSearch() {
                 <div className="fade flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                   <div>
                     <p className="text-sm tracking-[0.16em] text-champagne uppercase">
-                      Gift ideas
+                      {result.similarTo ? "Similar gifts" : "Gift ideas"}
                     </p>
                     <h2 className="mt-2 font-[family-name:var(--font-fraunces)] text-3xl text-foam sm:text-4xl">
-                      {totalIdeas
-                        ? totalIdeas === 1
-                          ? "1 idea that fits"
-                          : `${totalIdeas} ideas that fit`
-                        : "No strong matches yet"}
+                      {result.similarTo
+                        ? totalIdeas
+                          ? totalIdeas === 1
+                            ? `1 idea like “${result.similarTo.name}”`
+                            : `${totalIdeas} ideas like “${result.similarTo.name}”`
+                          : `No close matches for “${result.similarTo.name}”`
+                        : totalIdeas
+                          ? totalIdeas === 1
+                            ? "1 idea that fits"
+                            : `${totalIdeas} ideas that fit`
+                          : "No strong matches yet"}
                     </h2>
                     {rangeLabel ? (
                       <p className="mt-2 text-sm text-mist">
@@ -400,9 +428,13 @@ export function GiftSearch() {
                     ) : null}
                   </div>
                   <p className="max-w-sm text-sm text-text-muted">
-                    {result.provider === "sample"
-                      ? "Picked from GiftGuru360’s starter gift list."
-                      : "Picked with your connected AI helper."}
+                    {result.similarTo
+                      ? result.provider === "sample"
+                        ? "Nearby alternatives from GiftGuru360’s starter gift list — not the same item."
+                        : "Nearby alternatives from your AI helper — not the same item."
+                      : result.provider === "sample"
+                        ? "Picked from GiftGuru360’s starter gift list."
+                        : "Picked with your connected AI helper."}
                   </p>
                 </div>
 
@@ -451,15 +483,27 @@ export function GiftSearch() {
                           <p className="mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]">
                             {idea.whyItFits}
                           </p>
-                          <a
-                            href={idea.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="buy-link mt-4 inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
-                          >
-                            Buy at {idea.storeName}
-                            <span aria-hidden="true">↗</span>
-                          </a>
+                          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                            <a
+                              href={idea.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="buy-link inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
+                            >
+                              Buy at {idea.storeName}
+                              <span aria-hidden="true">↗</span>
+                            </a>
+                            <button
+                              type="button"
+                              className="similar-btn inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-medium"
+                              disabled={loading}
+                              onClick={() => findSimilar(idea)}
+                            >
+                              {similarLoadingId === idea.id
+                                ? "Searching…"
+                                : "Find similar"}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </li>

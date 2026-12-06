@@ -1,8 +1,9 @@
 import { resolveBuyLink } from "./buy-links";
 import { sanitizeImageUrl } from "./image-urls";
-import { matchSampleCatalog } from "./match-gifts";
+import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
 import { RESULT_POOL_SIZE } from "./pagination";
 import { parseGiftQuery } from "./parse-query";
+import { filterOutSeedMatches } from "./similar";
 import {
   buildClarifyingQuestions,
   clarificationNote,
@@ -12,6 +13,7 @@ import type {
   GiftSearchOptions,
   GiftSearchProvider,
   GiftSearchResult,
+  SimilarGiftSeed,
 } from "./types";
 
 /**
@@ -19,6 +21,7 @@ import type {
  *
  * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. Sample catalog is the fallback.
  * Both paths can return clarifying questions when the request is too generic.
+ * “Find similar” skips clarification and excludes the seed item by title/id/product.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
  */
 
@@ -71,6 +74,25 @@ function mapIdeas(ideas: AiIdea[]): GiftSearchResult["ideas"] {
   });
 }
 
+function normalizeSeed(raw: SimilarGiftSeed | undefined): SimilarGiftSeed | null {
+  if (!raw || typeof raw.name !== "string") return null;
+  const name = raw.name.trim();
+  if (!name || name.length > 200) return null;
+  return {
+    id: typeof raw.id === "string" ? raw.id.slice(0, 120) : undefined,
+    name,
+    category:
+      typeof raw.category === "string" ? raw.category.trim().slice(0, 80) : undefined,
+    priceApprox:
+      typeof raw.priceApprox === "number" && Number.isFinite(raw.priceApprox)
+        ? Math.max(0, raw.priceApprox)
+        : undefined,
+    whyItFits:
+      typeof raw.whyItFits === "string" ? raw.whyItFits.trim().slice(0, 400) : undefined,
+    url: typeof raw.url === "string" ? raw.url.trim().slice(0, 500) : undefined,
+  };
+}
+
 async function searchWithAi(
   query: string,
   options?: GiftSearchOptions,
@@ -85,6 +107,7 @@ async function searchWithAi(
   const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
   const parsed = parseGiftQuery(query);
   const forceResults = options?.forceResults === true;
+  const similarTo = normalizeSeed(options?.similarTo);
 
   try {
     const response = await fetch(`${baseUrl}/chat/completions`, {
@@ -95,29 +118,44 @@ async function searchWithAi(
       },
       body: JSON.stringify({
         model,
-        temperature: 0.45,
+        temperature: similarTo ? 0.5 : 0.45,
         max_tokens: 8000,
         response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
-            content: [
-              "You personalize gift ideas for a real person described in the request.",
-              'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store","imageUrl":"https://..."}]}',
-              forceResults
-                ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer broadly thoughtful gifts for the recipient when details are sparse; still keep whyItFits honest about limited info. Leave clarifyingQuestions empty.`
-                : [
-                    'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
-                    `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete, varied gift ideas with approximate USD prices tailored to that person. Cover a range of categories and price points so the shopper can browse multiple pages; avoid near-duplicates.`,
-                  ].join(" "),
-              "For each idea, whyItFits must reference something specific from the request when available. url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.). Prefer specific product pages you are confident exist; if unsure, use a well-formed retailer search URL (e.g. https://www.amazon.com/s?k=...). Never invent fake URLs. Include storeName. For imageUrl, when possible include a real https product photo URL from a known CDN; omit imageUrl rather than inventing a broken host.",
-            ].join(" "),
+            content: similarTo
+              ? [
+                  "You find gift alternatives that are closely related to a selected item.",
+                  'Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store","imageUrl":"https://..."}]}',
+                  `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
+                  "Similarity rules: stay close in category, style, intended use, and price band when the seed price is known. Prefer neighboring brands/materials/finishes over unrelated categories.",
+                  "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
+                  "For each idea, whyItFits should briefly say how it relates to the seed (and the original shopper request when provided). url MUST be a real https product page on an official brand site or major retailer. Prefer specific product pages you are confident exist; if unsure, use a well-formed retailer search URL. Never invent fake URLs. Include storeName. For imageUrl, include a real https product photo URL when possible; omit rather than invent a broken host.",
+                ].join(" ")
+              : [
+                  "You personalize gift ideas for a real person described in the request.",
+                  'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"url":"https://...","storeName":"Store","imageUrl":"https://..."}]}',
+                  forceResults
+                    ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer broadly thoughtful gifts for the recipient when details are sparse; still keep whyItFits honest about limited info. Leave clarifyingQuestions empty.`
+                    : [
+                        'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
+                        `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete, varied gift ideas with approximate USD prices tailored to that person. Cover a range of categories and price points so the shopper can browse multiple pages; avoid near-duplicates.`,
+                      ].join(" "),
+                  "For each idea, whyItFits must reference something specific from the request when available. url MUST be a real https product page on an official brand site or major retailer (Amazon, Nordstrom, Sephora, Target, brand.com, etc.). Prefer specific product pages you are confident exist; if unsure, use a well-formed retailer search URL (e.g. https://www.amazon.com/s?k=...). Never invent fake URLs. Include storeName. For imageUrl, when possible include a real https product photo URL from a known CDN; omit imageUrl rather than inventing a broken host.",
+                ].join(" "),
           },
           {
             role: "user",
-            content: `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\nLocal specificity hint: ${
-              isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
-            }\nforceResults: ${forceResults}`,
+            content: similarTo
+              ? `Find gifts similar to this selected item (but not the same item):\n${JSON.stringify(
+                  similarTo,
+                )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
+                  parsed,
+                )}`
+              : `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\nLocal specificity hint: ${
+                  isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
+                }\nforceResults: ${forceResults}`,
           },
         ],
       }),
@@ -135,6 +173,21 @@ async function searchWithAi(
     if (!content) return null;
 
     const json = JSON.parse(content) as AiPayload;
+
+    if (similarTo) {
+      if (!Array.isArray(json.ideas) || json.ideas.length === 0) return null;
+      const ideas = filterOutSeedMatches(mapIdeas(json.ideas), similarTo);
+      if (!ideas.length) return null;
+      return {
+        status: "results",
+        ideas,
+        parsed,
+        provider: "ai",
+        similarTo: { id: similarTo.id, name: similarTo.name },
+        note: `Similar picks to “${similarTo.name}”.`,
+      };
+    }
+
     const questions = normalizeQuestions(json.clarifyingQuestions);
     const wantsClarify =
       !forceResults &&
@@ -173,6 +226,11 @@ async function searchWithAi(
 
 function searchSample(query: string, options?: GiftSearchOptions): GiftSearchResult {
   const parsed = parseGiftQuery(query);
+  const similarTo = normalizeSeed(options?.similarTo);
+
+  if (similarTo) {
+    return matchSimilarSampleCatalog(similarTo, parsed);
+  }
 
   if (!options?.forceResults && !isQuerySpecificEnough(parsed)) {
     return {
@@ -194,7 +252,17 @@ function searchSample(query: string, options?: GiftSearchOptions): GiftSearchRes
 
 export const giftProvider: GiftSearchProvider = {
   async search(query: string, options?: GiftSearchOptions): Promise<GiftSearchResult> {
+    const similarTo = normalizeSeed(options?.similarTo);
     const trimmed = query.trim();
+
+    if (similarTo) {
+      // Similar search always returns ideas (never clarifying prompts).
+      const contextQuery = trimmed || similarTo.name;
+      const ai = await searchWithAi(contextQuery, { ...options, similarTo });
+      if (ai) return ai;
+      return searchSample(contextQuery, { ...options, similarTo });
+    }
+
     if (!trimmed) {
       return {
         status: "needs_clarification",
