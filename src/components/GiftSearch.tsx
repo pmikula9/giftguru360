@@ -440,7 +440,9 @@ export function GiftSearch() {
                 {(result.parsed.occasion ||
                   result.parsed.recipient ||
                   result.parsed.budgetMax ||
-                  result.parsed.likes.length > 0) && (
+                  result.parsed.likes.length > 0 ||
+                  (result.parsed.avoidances &&
+                    result.parsed.avoidances.length > 0)) && (
                   <p className="fade mt-5 text-sm text-mist">
                     Heard:{" "}
                     {[
@@ -451,6 +453,9 @@ export function GiftSearch() {
                         : null,
                       result.parsed.likes.length
                         ? `likes ${result.parsed.likes.slice(0, 4).join(", ")}`
+                        : null,
+                      result.parsed.avoidances?.length
+                        ? `avoid ${result.parsed.avoidances.slice(0, 3).join(", ")}`
                         : null,
                     ]
                       .filter(Boolean)

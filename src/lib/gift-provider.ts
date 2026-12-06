@@ -7,6 +7,11 @@ import {
 import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
 import { RESULT_POOL_SIZE } from "./pagination";
 import { parseGiftQuery } from "./parse-query";
+import {
+  buildPersonalizationBrief,
+  formatBriefForPrompt,
+  shapeIdeasForQuery,
+} from "./personalize";
 import { filterOutSeedMatches } from "./similar";
 import {
   buildClarifyingQuestions,
@@ -55,10 +60,21 @@ function catalogPromptBlock(): string {
     `VERIFIED_PRODUCT_CATALOG (JSON). Each entry has a real product-detail buy URL already on file — pick these by catalogId:`,
     JSON.stringify(allowlist),
     "For each idea set catalogId to one of those ids (unique across the list). Prefer reordering and personalizing whyItFits over inventing new products.",
+    "When the shopper lists tastes/likes, prioritize catalog items whose tags/name clearly match those tastes before filling with weaker matches.",
+    "Keep the catalog product name as `name` when using catalogId (buy pages must match the title). Put personalization in whyItFits, not in made-up product titles.",
     "You may set url/storeName only when copying from a catalog product you selected; do not invent new URLs or retailer search links.",
     "Never use amazon.com/s?k=, etsy.com/search, nordstrom.com/sr, target.com/s?searchTerm=, google shopping, or any search/results URL.",
   ].join("\n");
 }
+
+const PERSONALIZATION_RULES = [
+  "Personalization is mandatory when the request has specifics.",
+  "Each whyItFits must explain why THIS product fits THIS person using concrete details from the request (recipient, occasion, budget, tastes, constraints) — not bland marketing.",
+  'Ban vague lines like "thoughtful gift", "perfect for anyone", "great gift idea", "they\'ll love it", or "ideal present".',
+  "When tastes are listed (cashmere, china, travel, etc.), every idea should clearly connect to at least one stated taste, or explain an adjacent fit — never ignore the tastes for a generic filler item.",
+  "Respect budget ceilings and avoidances. Prefer varied categories only among ideas that still honor the brief.",
+  "Set matchScore higher (85–100) for strong taste/budget/occasion alignment; lower (50–70) for looser fits.",
+].join(" ");
 
 function normalizeSeed(raw: SimilarGiftSeed | undefined): SimilarGiftSeed | null {
   if (!raw || typeof raw.name !== "string") return null;
@@ -92,6 +108,7 @@ async function searchWithAi(
   );
   const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
   const parsed = parseGiftQuery(query);
+  const brief = buildPersonalizationBrief(parsed);
   const forceResults = options?.forceResults === true;
   const similarTo = normalizeSeed(options?.similarTo);
   const catalogBlock = catalogPromptBlock();
@@ -105,7 +122,7 @@ async function searchWithAi(
       },
       body: JSON.stringify({
         model,
-        temperature: similarTo ? 0.45 : 0.4,
+        temperature: similarTo ? 0.4 : 0.32,
         max_tokens: 8000,
         response_format: { type: "json_object" },
         messages: [
@@ -118,19 +135,20 @@ async function searchWithAi(
                   `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
                   "Similarity rules: stay close in category, style, intended use, and price band when the seed price is known. Prefer neighboring brands/materials/finishes over unrelated categories.",
                   "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
-                  "For each idea, whyItFits should briefly say how it relates to the seed (and the original shopper request when provided).",
+                  "For each idea, whyItFits should briefly say how it relates to the seed AND echo concrete details from the original shopper request when provided (person, occasion, tastes, budget).",
+                  PERSONALIZATION_RULES,
                   catalogBlock,
                 ].join("\n")
               : [
-                  "You personalize gift ideas for a real person described in the request.",
+                  "You personalize gift ideas for a real person described in the request. Specific beats generic — use every useful detail the shopper typed.",
                   'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"catalogId":"catalog-id","id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://..."}]}',
                   forceResults
-                    ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer broadly thoughtful gifts for the recipient when details are sparse; still keep whyItFits honest about limited info. Leave clarifyingQuestions empty.`
+                    ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer gifts that still respect any details present; keep whyItFits honest about limited info and never invent fake tastes. Leave clarifyingQuestions empty.`
                     : [
                         'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
-                        `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete, varied gift ideas with approximate USD prices tailored to that person. Cover a range of categories and price points so the shopper can browse multiple pages; avoid near-duplicates.`,
+                        `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete gift ideas with approximate USD prices tightly tailored to that person. Cover a range of categories and price points only among ideas that still honor the brief; avoid near-duplicates and one-size-fits-all fillers.`,
                       ].join(" "),
-                  "For each idea, whyItFits must reference something specific from the request when available.",
+                  PERSONALIZATION_RULES,
                   catalogBlock,
                 ].join("\n"),
           },
@@ -141,8 +159,10 @@ async function searchWithAi(
                   similarTo,
                 )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
                   parsed,
-                )}`
-              : `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\nLocal specificity hint: ${
+                )}\n${formatBriefForPrompt(brief)}`
+              : `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\n${formatBriefForPrompt(
+                  brief,
+                )}\nLocal specificity hint: ${
                   isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
                 }\nforceResults: ${forceResults}`,
           },
@@ -165,7 +185,10 @@ async function searchWithAi(
 
     if (similarTo) {
       if (!Array.isArray(json.ideas) || json.ideas.length === 0) return null;
-      const ideas = filterOutSeedMatches(mapIdeas(json.ideas), similarTo);
+      const ideas = shapeIdeasForQuery(
+        filterOutSeedMatches(mapIdeas(json.ideas), similarTo),
+        parsed,
+      );
       if (!ideas.length) return null;
       // If enrichment still left almost no Buy links, fall through to sample similar.
       if (buyLinkCoverage(ideas) < 0.4) return null;
@@ -203,7 +226,7 @@ async function searchWithAi(
       return null;
     }
 
-    const ideas = mapIdeas(json.ideas);
+    const ideas = shapeIdeasForQuery(mapIdeas(json.ideas), parsed);
     if (buyLinkCoverage(ideas) < 0.4) {
       // Model ignored the catalog allowlist — prefer sample PDPs over Buy-less AI cards.
       return null;

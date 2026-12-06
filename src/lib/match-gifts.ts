@@ -2,6 +2,7 @@ import { resolveBuyLink } from "./buy-links";
 import { GIFT_CATALOG } from "./catalog";
 import { sanitizeImageUrl } from "./image-urls";
 import { RESULT_POOL_SIZE } from "./pagination";
+import { personalizeWhyItFits, specificityBoost } from "./personalize";
 import {
   isSameGiftIdentity,
   priceBand,
@@ -62,17 +63,55 @@ function scoreGift(gift: GiftIdea, parsed: ParsedGiftQuery): number {
   }
 
   // Prefer items that actually touch stated likes when likes were provided.
-  if (parsed.likes.length >= 2 && likeHits === 0) {
-    score -= 25;
+  if (parsed.likes.length > 0 && likeHits === 0) {
+    score -= parsed.likes.length >= 2 ? 45 : 35;
   } else if (likeHits >= 2) {
-    score += 12;
+    score += 18;
+  } else if (likeHits === 1 && parsed.likes.length >= 2) {
+    // Partial hit — keep but below multi-hit ideas.
+    score += 4;
   }
 
   // Distinctive taste words should outweigh broad "fashion"/"european" alone.
-  const distinctive = ["cashmere", "china", "porcelain", "silk", "perfume", "golf"];
+  const distinctive = [
+    "cashmere",
+    "china",
+    "porcelain",
+    "silk",
+    "perfume",
+    "golf",
+    "leather",
+    "travel",
+    "skincare",
+    "yoga",
+    "coffee",
+    "tea",
+    "gardening",
+    "photography",
+  ];
   for (const word of distinctive) {
-    if (parsed.likes.some((like) => like.includes(word)) && gift.tags.some((tag) => tag.includes(word))) {
-      score += 16;
+    if (
+      parsed.likes.some((like) => like.includes(word)) &&
+      gift.tags.some((tag) => tag.includes(word))
+    ) {
+      score += 18;
+    }
+  }
+
+  // Soft-penalize avoided categories/tags from the request.
+  for (const avoid of parsed.avoidances || []) {
+    const avoidTokens = tokenize(avoid);
+    if (
+      gift.tags.some(
+        (tag) =>
+          tag.includes(avoid) ||
+          avoid.includes(tag) ||
+          avoidTokens.some((t) => tag.includes(t)),
+      ) ||
+      gift.name.toLowerCase().includes(avoid) ||
+      gift.category.toLowerCase().includes(avoid)
+    ) {
+      score -= 40;
     }
   }
 
@@ -102,21 +141,46 @@ function overlappingLikes(gift: GiftIdea, likes: string[]): string[] {
 
 function buildWhy(gift: GiftIdea, parsed: ParsedGiftQuery): string {
   const liked = overlappingLikes(gift, parsed.likes);
+  const who = parsed.recipient ? `your ${parsed.recipient}` : "them";
+  const productAngle = gift.whyItFits.replace(/\s+/g, " ").trim();
+
+  let draft: string;
   if (liked.length) {
-    return `${gift.whyItFits} Speaks to their love of ${liked.join(", ")}.`;
+    draft = `${gift.name} fits ${who}'s love of ${liked.join(", ")} — ${productAngle}`;
+  } else if (parsed.recipient && parsed.occasion) {
+    draft = `For ${who} this ${parsed.occasion}: ${productAngle}`;
+  } else if (parsed.recipient) {
+    draft = `For ${who}: ${productAngle}`;
+  } else if (parsed.occasion) {
+    draft = `${parsed.occasion} angle: ${productAngle}`;
+  } else {
+    draft = productAngle;
   }
-  if (parsed.recipient && parsed.occasion) {
-    return `${gift.whyItFits} A thoughtful pick for your ${parsed.recipient} this ${parsed.occasion}.`;
+
+  if (parsed.budgetMax != null && gift.priceApprox <= parsed.budgetMax) {
+    draft += ` Stays under $${parsed.budgetMax}.`;
   }
-  if (parsed.recipient) {
-    return `${gift.whyItFits} A thoughtful pick for your ${parsed.recipient}.`;
-  }
-  return gift.whyItFits;
+
+  return personalizeWhyItFits(draft, parsed, {
+    productName: gift.name,
+    category: gift.category,
+  });
 }
 
 export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
   const ranked = GIFT_CATALOG.map((gift) => {
-    const matchScore = scoreGift(gift, parsed);
+    const whyItFits = buildWhy(gift, parsed);
+    const matchScore =
+      scoreGift(gift, parsed) +
+      specificityBoost(
+        {
+          name: gift.name,
+          whyItFits,
+          category: gift.category,
+        },
+        parsed,
+        gift.tags,
+      );
     const buy = resolveBuyLink({
       name: gift.name,
       url: gift.url,
@@ -125,7 +189,7 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
     return {
       id: gift.id,
       name: gift.name,
-      whyItFits: buildWhy(gift, parsed),
+      whyItFits,
       priceApprox: gift.priceApprox,
       category: gift.category,
       matchScore,
@@ -201,7 +265,11 @@ function scoreSimilarGift(gift: GiftIdea, seed: SimilarGiftSeed): number {
   return score;
 }
 
-function buildSimilarWhy(gift: GiftIdea, seed: SimilarGiftSeed): string {
+function buildSimilarWhy(
+  gift: GiftIdea,
+  seed: SimilarGiftSeed,
+  parsed: ParsedGiftQuery,
+): string {
   const bits: string[] = [];
   if (seed.category && gift.category.toLowerCase() === seed.category.toLowerCase()) {
     bits.push(`same ${gift.category.toLowerCase()} lane`);
@@ -221,9 +289,13 @@ function buildSimilarWhy(gift: GiftIdea, seed: SimilarGiftSeed): string {
 
   const relation =
     bits.length > 0
-      ? `Similar to ${seed.name} (${bits.join(", ")}).`
-      : `A close alternative to ${seed.name}.`;
-  return `${relation} ${gift.whyItFits}`;
+      ? `Similar to ${seed.name} (${bits.join(", ")})`
+      : `A close alternative to ${seed.name}`;
+  const draft = `${relation} — ${gift.whyItFits}`;
+  return personalizeWhyItFits(draft, parsed, {
+    productName: gift.name,
+    category: gift.category,
+  });
 }
 
 /**
@@ -235,7 +307,18 @@ export function matchSimilarSampleCatalog(
   parsed: ParsedGiftQuery,
 ): GiftSearchResult {
   const ranked = GIFT_CATALOG.map((gift) => {
-    const matchScore = scoreSimilarGift(gift, seed);
+    const whyItFits = buildSimilarWhy(gift, seed, parsed);
+    const matchScore =
+      scoreSimilarGift(gift, seed) +
+      specificityBoost(
+        {
+          name: gift.name,
+          whyItFits,
+          category: gift.category,
+        },
+        parsed,
+        gift.tags,
+      );
     const buy = resolveBuyLink({
       name: gift.name,
       url: gift.url,
@@ -244,7 +327,7 @@ export function matchSimilarSampleCatalog(
     return {
       id: gift.id,
       name: gift.name,
-      whyItFits: buildSimilarWhy(gift, seed),
+      whyItFits,
       priceApprox: gift.priceApprox,
       category: gift.category,
       matchScore,

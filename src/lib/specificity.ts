@@ -68,7 +68,7 @@ export function buildClarifyingQuestions(parsed: ParsedGiftQuery): string[] {
 
   if (parsed.likes.length === 0) {
     questions.push(
-      `What does ${who} love or spend free time on — hobbies, styles, brands, or little rituals?`,
+      `What does ${who} love or spend free time on — hobbies, styles, brands, materials, or little rituals?`,
     );
   }
 
@@ -91,7 +91,10 @@ export function buildClarifyingQuestions(parsed: ParsedGiftQuery): string[] {
     );
   }
 
-  if (questions.length < 3) {
+  if (
+    questions.length < 3 ||
+    (questions.length < 4 && !(parsed.avoidances && parsed.avoidances.length))
+  ) {
     questions.push(
       `Anything they already have plenty of — or that you’d rather avoid?`,
     );

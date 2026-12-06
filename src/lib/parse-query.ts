@@ -95,6 +95,18 @@ function extractBudget(text: string): number | undefined {
   return undefined;
 }
 
+function extractAvoidances(text: string): string[] {
+  const match = text.match(
+    /(?:avoid|not into|doesn'?t like|hate[sd]?|allergic to|no more)\s+(.+?)(?:\.|$)/i,
+  );
+  if (!match?.[1]) return [];
+  return match[1]
+    .split(/,| and |&|\//)
+    .map((part) => part.trim().toLowerCase().replace(/[^a-z0-9\s-]/g, "").trim())
+    .filter((part) => part.length > 2 && part.length < 40)
+    .slice(0, 4);
+}
+
 function extractLikes(text: string): string[] {
   const lower = text.toLowerCase();
   const found = new Set<string>();
@@ -104,7 +116,7 @@ function extractLikes(text: string): string[] {
   }
 
   const likesClause = text.match(
-    /(?:likes?|loves?|into|enjoys?|interested in|fan of)\s+(.+?)(?:\.|$)/i,
+    /(?:likes?|loves?|into|enjoys?|interested in|fan of)\s+(.+?)(?=\s*[.!]|\s+[—–-]\s*|\s+(?:avoid|but avoid|not into|doesn'?t like|under|budget)\b|$)/i,
   );
   if (likesClause?.[1]) {
     const stopWords = new Set([
@@ -126,6 +138,7 @@ function extractLikes(text: string): string[] {
       "keepsakes",
       "special",
       "memorable",
+      "avoid",
     ]);
     likesClause[1]
       .split(/,| and |&|\//)
@@ -137,12 +150,21 @@ function extractLikes(text: string): string[] {
         // Drop fragments that are mostly budget/occasion filler.
         const tokens = cleaned.split(/\s+/);
         if (tokens.every((t) => stopWords.has(t) || /^\d+$/.test(t))) return;
-        if (/^\d+$/.test(cleaned) || /budget|\$\d/.test(cleaned)) return;
+        if (/^\d+$/.test(cleaned) || /budget|\$\d|avoid/.test(cleaned)) return;
         found.add(cleaned);
       });
   }
 
-  return [...found];
+  // Drop compound likes already covered by shorter parts (e.g. "european fashion"
+  // when both "european" and "fashion" are present).
+  const list = [...found];
+  return list.filter((like) => {
+    const parts = like.split(/\s+/).filter(Boolean);
+    if (parts.length < 2) return true;
+    return !parts.every((part) =>
+      list.some((other) => other !== like && (other === part || other.includes(part))),
+    );
+  });
 }
 
 export function parseGiftQuery(raw: string): ParsedGiftQuery {
@@ -170,5 +192,6 @@ export function parseGiftQuery(raw: string): ParsedGiftQuery {
     recipient,
     budgetMax: extractBudget(text),
     likes: extractLikes(text),
+    avoidances: extractAvoidances(text),
   };
 }
