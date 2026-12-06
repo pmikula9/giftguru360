@@ -1,9 +1,9 @@
 import type { GiftIdea } from "./types";
 
 /**
- * Curated sample catalog for V1 — no API keys required.
- * Buy links are concrete product-detail pages (PDP / SKU) on major retailers
- * or brand sites — never retailer search/results URLs.
+ * Local sample/fallback catalog when AI is unavailable — not used to constrain
+ * Grok ideas. Buy links are concrete product-detail pages (PDP / SKU) on major
+ * retailers or brand sites — never retailer search/results URLs.
  * imageUrl values are verified HTTPS Unsplash product photos (HTTP 200).
  */
 export const GIFT_CATALOG: GiftIdea[] = [
