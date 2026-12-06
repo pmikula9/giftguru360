@@ -1,0 +1,330 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { PersonForm } from "@/components/PersonForm";
+import { SiteHeader } from "@/components/SiteHeader";
+import {
+  emptyPersonForm,
+  type PersonFormValues,
+  type PersonProfile,
+  type SavedGift,
+} from "@/lib/profile-types";
+
+function formatPrice(value: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+function GiftThumb({ title, imageUrl }: { title: string; imageUrl: string | null }) {
+  const [failed, setFailed] = useState(false);
+  const show = Boolean(imageUrl) && !failed;
+  return (
+    <div className="product-thumb" aria-hidden={show ? undefined : true}>
+      {show ? (
+        <img
+          src={imageUrl as string}
+          alt=""
+          width={72}
+          height={72}
+          className="product-thumb__img"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span className="product-thumb__placeholder" title={`${title} photo unavailable`}>
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
+            <circle cx="9" cy="10" r="1.6" fill="currentColor" opacity="0.7" />
+            <path
+              d="M5.5 17l4.2-4.2a1.2 1.2 0 011.7 0L14 16l1.3-1.3a1.2 1.2 0 011.7 0L18.5 17"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function PersonDetail({ personId }: { personId: string }) {
+  const [person, setPerson] = useState<PersonProfile | null>(null);
+  const [gifts, setGifts] = useState<SavedGift[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState<PersonFormValues>(emptyPersonForm());
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/people/${personId}`, {
+        cache: "no-store",
+      });
+      const data = (await response.json()) as {
+        person?: PersonProfile;
+        gifts?: SavedGift[];
+        error?: string;
+      };
+      if (!response.ok || !data.person) {
+        setError(data.error || "Person not found.");
+        setPerson(null);
+        setGifts([]);
+        return;
+      }
+      setPerson(data.person);
+      setGifts(data.gifts ?? []);
+      setForm({
+        name: data.person.name,
+        relationship: data.person.relationship,
+        notes: data.person.notes,
+        occasions: data.person.occasions,
+        interests: data.person.interests,
+      });
+    } catch {
+      setError("Network hiccup — please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, [personId]);
+
+  async function saveEdits() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/people/${personId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = (await response.json()) as {
+        person?: PersonProfile;
+        error?: string;
+      };
+      if (!response.ok || !data.person) {
+        setError(data.error || "Couldn’t update profile.");
+        return;
+      }
+      setPerson(data.person);
+      setEditing(false);
+    } catch {
+      setError("Network hiccup — please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeGift(gift: SavedGift) {
+    const ok = window.confirm(`Remove “${gift.title}” from this list?`);
+    if (!ok) return;
+    setError(null);
+    try {
+      const response = await fetch(`/api/saved-gifts/${gift.id}`, {
+        method: "DELETE",
+      });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        setError(data.error || "Couldn’t remove that gift.");
+        return;
+      }
+      setGifts((prev) => prev.filter((g) => g.id !== gift.id));
+      setPerson((prev) =>
+        prev
+          ? {
+              ...prev,
+              giftCount: Math.max(0, (prev.giftCount ?? 1) - 1),
+            }
+          : prev,
+      );
+    } catch {
+      setError("Network hiccup — please try again.");
+    }
+  }
+
+  return (
+    <div className="relative isolate flex min-h-[100svh] flex-col overflow-hidden">
+      <div className="atmosphere" aria-hidden="true">
+        <div className="atmosphere__wash" />
+        <div className="atmosphere__ribbons" />
+        <div className="atmosphere__glow" />
+        <div className="atmosphere__grain" />
+      </div>
+
+      <SiteHeader active="people" />
+
+      <main className="relative z-10 mx-auto w-full max-w-3xl flex-1 px-5 pb-16 pt-10 sm:px-8">
+        <Link
+          href="/people"
+          className="text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
+        >
+          ← All people
+        </Link>
+
+        {loading ? (
+          <p className="mt-8 text-mist">Loading profile…</p>
+        ) : !person ? (
+          <p className="mt-8 text-[color:var(--danger)]" role="alert">
+            {error || "Person not found."}
+          </p>
+        ) : (
+          <>
+            <p className="rise mt-6 text-sm tracking-[0.16em] text-champagne uppercase">
+              {person.relationship || "Gift list"}
+            </p>
+            <h1 className="rise rise-delay-1 mt-2 font-[family-name:var(--font-fraunces)] text-[clamp(2rem,6vw,3.25rem)] leading-tight text-foam">
+              {person.name}
+            </h1>
+            <p className="rise rise-delay-2 mt-3 text-text-muted">
+              {gifts.length === 1
+                ? "1 saved gift idea"
+                : `${gifts.length} saved gift ideas`}
+            </p>
+
+            <div className="rise rise-delay-3 mt-6 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="similar-btn h-10 rounded-xl px-4 text-sm"
+                onClick={() => setEditing((v) => !v)}
+              >
+                {editing ? "Hide edit" : "Edit profile"}
+              </button>
+              <Link href="/" className="ghost-btn inline-flex h-10 items-center text-sm">
+                Find more gifts
+              </Link>
+            </div>
+
+            {(person.occasions || person.interests || person.notes) && !editing ? (
+              <dl className="fade mt-8 space-y-3 text-sm">
+                {person.occasions ? (
+                  <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Occasions
+                    </dt>
+                    <dd className="mt-1 text-foam">{person.occasions}</dd>
+                  </div>
+                ) : null}
+                {person.interests ? (
+                  <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Interests
+                    </dt>
+                    <dd className="mt-1 text-foam">{person.interests}</dd>
+                  </div>
+                ) : null}
+                {person.notes ? (
+                  <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Notes
+                    </dt>
+                    <dd className="mt-1 text-text-muted">{person.notes}</dd>
+                  </div>
+                ) : null}
+              </dl>
+            ) : null}
+
+            {editing ? (
+              <div className="fade mt-6">
+                <PersonForm
+                  values={form}
+                  onChange={setForm}
+                  onSubmit={() => void saveEdits()}
+                  onCancel={() => setEditing(false)}
+                  submitLabel="Save profile"
+                  busy={busy}
+                />
+              </div>
+            ) : null}
+
+            {error ? (
+              <p className="mt-5 text-sm text-[color:var(--danger)]" role="alert">
+                {error}
+              </p>
+            ) : null}
+
+            <section className="mt-10">
+              <h2 className="font-[family-name:var(--font-fraunces)] text-2xl text-foam">
+                Saved ideas
+              </h2>
+              {gifts.length === 0 ? (
+                <p className="mt-4 text-text-muted">
+                  Nothing saved yet. Search for gifts and tap <em>Save to list</em>{" "}
+                  on an idea.
+                </p>
+              ) : (
+                <ul className="mt-6 grid list-none gap-4 p-0">
+                  {gifts.map((gift, index) => (
+                    <li
+                      key={gift.id}
+                      className="result-card fade p-5"
+                      style={{ animationDelay: `${0.05 * index}s` }}
+                    >
+                      <div className="flex gap-3.5">
+                        <GiftThumb title={gift.title} imageUrl={gift.imageUrl} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-3">
+                            <h3 className="font-[family-name:var(--font-fraunces)] text-xl text-foam">
+                              {gift.title}
+                            </h3>
+                            {gift.priceApprox != null ? (
+                              <p className="shrink-0 font-medium text-champagne">
+                                ~{formatPrice(gift.priceApprox)}
+                              </p>
+                            ) : null}
+                          </div>
+                          {gift.notes ? (
+                            <p className="mt-2 text-sm leading-relaxed text-text-muted">
+                              {gift.notes}
+                            </p>
+                          ) : null}
+                          <div className="mt-4 flex flex-wrap gap-2">
+                            {gift.buyUrl ? (
+                              <a
+                                href={gift.buyUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="buy-link inline-flex h-10 items-center rounded-xl px-4 text-sm"
+                              >
+                                {gift.storeName
+                                  ? `Buy at ${gift.storeName}`
+                                  : "Buy"}
+                                <span aria-hidden="true" className="ml-1">
+                                  ↗
+                                </span>
+                              </a>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="ghost-btn h-10 px-4 text-sm"
+                              onClick={() => void removeGift(gift)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+      </main>
+
+      <footer className="relative z-10 border-t border-white/10 px-5 py-8 text-center text-sm text-text-muted sm:px-8">
+        GiftGuru360 · saved lists stay with your account
+      </footer>
+    </div>
+  );
+}

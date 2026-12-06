@@ -400,13 +400,158 @@ body {
   }
 }
 
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0 0.85rem;
+  border-radius: 0.85rem;
+  border: 1px solid transparent;
+  color: var(--mist);
+  font-size: 0.88rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background 0.2s ease;
+}
+
+.nav-link:hover {
+  color: var(--champagne);
+  border-color: rgba(212, 176, 122, 0.35);
+}
+
+.nav-link--active {
+  color: var(--foam);
+  border-color: rgba(212, 176, 122, 0.45);
+  background: rgba(212, 176, 122, 0.1);
+}
+
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.85rem;
+  border: 1px solid rgba(242, 246, 243, 0.16);
+  background: transparent;
+  color: var(--mist);
+  font-size: 0.95rem;
+  font-weight: 500;
+  padding: 0 1.1rem;
+  min-height: 2.75rem;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background 0.2s ease;
+}
+
+.ghost-btn:hover:not(:disabled) {
+  color: var(--foam);
+  border-color: rgba(212, 176, 122, 0.45);
+  background: rgba(242, 246, 243, 0.05);
+}
+
+.ghost-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.save-btn {
+  background: transparent;
+  color: var(--champagne);
+  border: 1px solid rgba(212, 176, 122, 0.4);
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.save-btn:hover {
+  background: rgba(212, 176, 122, 0.14);
+  border-color: var(--champagne);
+  transform: translateY(-1px);
+}
+
+.save-btn:focus-visible {
+  outline: 2px solid var(--champagne);
+  outline-offset: 3px;
+}
+
+.field-input {
+  width: 100%;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(242, 246, 243, 0.16);
+  background: rgba(8, 22, 17, 0.55);
+  color: var(--foam);
+  padding: 0.75rem 0.95rem;
+  font-size: 0.98rem;
+  outline: none;
+}
+
+.field-input:focus {
+  border-color: rgba(212, 176, 122, 0.55);
+}
+
+.field-input::placeholder {
+  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+}
+
+select.field-input {
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--champagne) 50%),
+    linear-gradient(135deg, var(--champagne) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) calc(50% - 3px),
+    calc(100% - 12px) calc(50% - 3px);
+  background-size:
+    6px 6px,
+    6px 6px;
+  background-repeat: no-repeat;
+  padding-right: 2.2rem;
+}
+
+.save-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(5, 14, 11, 0.72);
+  backdrop-filter: blur(8px);
+  animation: fade-in 0.25s ease both;
+}
+
+.save-dialog {
+  width: min(100%, 28rem);
+  max-height: min(88svh, 40rem);
+  overflow: auto;
+  border-radius: 1.35rem;
+  border: 1px solid rgba(242, 246, 243, 0.16);
+  background: linear-gradient(180deg, #143028 0%, #0d221a 100%);
+  box-shadow: var(--shadow);
+  padding: 1.35rem 1.25rem 1.25rem;
+  animation: rise-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 640px) {
+  .save-dialog-overlay {
+    align-items: center;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .atmosphere__wash,
   .atmosphere__ribbons,
   .atmosphere__glow,
   .rise,
   .fade,
-  .result-card {
+  .result-card,
+  .save-dialog-overlay,
+  .save-dialog {
     animation: none !important;
     transition: none !important;
   }
