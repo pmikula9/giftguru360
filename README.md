@@ -17,6 +17,7 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 2. If the request is too generic (e.g. “gift for my mom”), GiftGuru360 asks 2–4 short clarifying prompts first. Answer and search again with richer context.
 3. Specific requests return personalized ideas from AI (when `GIFTGURU_AI_API_KEY` is set) or a curated sample catalog.
 4. Results show a product photo, why it fits, approximate price, and a **Buy** link to a real retailer page (opens in a new tab).
+5. Each idea has **Find similar** — returns closely related alternatives (category, style, use, nearby price) while excluding the exact same item.
 
 ## Plug in Grok (xAI)
 

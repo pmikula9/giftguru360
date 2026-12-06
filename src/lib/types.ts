@@ -38,6 +38,15 @@ export type GiftResultIdea = {
 
 export type GiftSearchStatus = "results" | "needs_clarification";
 
+export type SimilarGiftSeed = {
+  id?: string;
+  name: string;
+  category?: string;
+  priceApprox?: number;
+  whyItFits?: string;
+  url?: string;
+};
+
 export type GiftSearchResult = {
   /** Whether we returned gift ideas or need more detail first. */
   status: GiftSearchStatus;
@@ -47,11 +56,18 @@ export type GiftSearchResult = {
   note?: string;
   /** 2–4 short follow-up prompts when the request is too generic. */
   clarifyingQuestions?: string[];
+  /** Present when this response is a “find similar” search. */
+  similarTo?: {
+    id?: string;
+    name: string;
+  };
 };
 
 export type GiftSearchOptions = {
   /** Skip clarification and return the best available ideas. */
   forceResults?: boolean;
+  /** When set, search for gifts similar to this item (never the same item). */
+  similarTo?: SimilarGiftSeed;
 };
 
 export type GiftSearchProvider = {

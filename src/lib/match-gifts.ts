@@ -2,7 +2,17 @@ import { resolveBuyLink } from "./buy-links";
 import { GIFT_CATALOG } from "./catalog";
 import { sanitizeImageUrl } from "./image-urls";
 import { RESULT_POOL_SIZE } from "./pagination";
-import type { GiftIdea, GiftSearchResult, ParsedGiftQuery } from "./types";
+import {
+  isSameGiftIdentity,
+  priceBand,
+  tokenizeSimilarity,
+} from "./similar";
+import type {
+  GiftIdea,
+  GiftSearchResult,
+  ParsedGiftQuery,
+  SimilarGiftSeed,
+} from "./types";
 
 function tokenize(text: string): string[] {
   return text
@@ -134,5 +144,125 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
     parsed,
     provider: "sample",
     note: "Sample catalog match — add an AI API key later for richer ideas.",
+  };
+}
+
+function scoreSimilarGift(gift: GiftIdea, seed: SimilarGiftSeed): number {
+  if (isSameGiftIdentity(gift, seed)) return -1;
+
+  let score = 0;
+  const seedCategory = (seed.category || "").trim().toLowerCase();
+  if (seedCategory && gift.category.toLowerCase() === seedCategory) {
+    score += 28;
+  }
+
+  const band = priceBand(seed.priceApprox);
+  if (band) {
+    if (gift.priceApprox < band.min || gift.priceApprox > band.max) {
+      // Soft penalty — keep distant prices only if other signals are strong.
+      score -= 18;
+    } else {
+      const center = seed.priceApprox ?? gift.priceApprox;
+      const distance = Math.abs(gift.priceApprox - center) / Math.max(center, 1);
+      if (distance <= 0.2) score += 16;
+      else if (distance <= 0.35) score += 10;
+      else score += 6;
+    }
+  }
+
+  const seedText = [
+    seed.name,
+    seed.category || "",
+    seed.whyItFits || "",
+  ].join(" ");
+  const seedTokens = new Set(tokenizeSimilarity(seedText));
+  const giftTokens = new Set([
+    ...tokenizeSimilarity(gift.name),
+    ...tokenizeSimilarity(gift.category),
+    ...gift.tags,
+  ]);
+
+  let overlap = 0;
+  for (const token of seedTokens) {
+    if (giftTokens.has(token)) {
+      overlap += 1;
+      score += 8;
+    } else if ([...giftTokens].some((t) => t.includes(token) || token.includes(t))) {
+      overlap += 1;
+      score += 4;
+    }
+  }
+
+  if (overlap === 0) score -= 20;
+  else if (overlap >= 3) score += 12;
+
+  // Prefer same occasion/recipient neighborhood when the catalog item is close.
+  score += 1;
+  return score;
+}
+
+function buildSimilarWhy(gift: GiftIdea, seed: SimilarGiftSeed): string {
+  const bits: string[] = [];
+  if (seed.category && gift.category.toLowerCase() === seed.category.toLowerCase()) {
+    bits.push(`same ${gift.category.toLowerCase()} lane`);
+  }
+  const band = priceBand(seed.priceApprox);
+  if (band && gift.priceApprox >= band.min && gift.priceApprox <= band.max) {
+    bits.push("nearby price");
+  }
+  const overlap = gift.tags.filter((tag) =>
+    tokenizeSimilarity(seed.name).some(
+      (t) => tag.includes(t) || t.includes(tag),
+    ),
+  );
+  if (overlap.length) {
+    bits.push(`shares ${overlap.slice(0, 2).join(", ")}`);
+  }
+
+  const relation =
+    bits.length > 0
+      ? `Similar to ${seed.name} (${bits.join(", ")}).`
+      : `A close alternative to ${seed.name}.`;
+  return `${relation} ${gift.whyItFits}`;
+}
+
+/**
+ * Sample-catalog “find similar”: same category / style / use / price band,
+ * never the exact seed item (id, title, or product page).
+ */
+export function matchSimilarSampleCatalog(
+  seed: SimilarGiftSeed,
+  parsed: ParsedGiftQuery,
+): GiftSearchResult {
+  const ranked = GIFT_CATALOG.map((gift) => {
+    const matchScore = scoreSimilarGift(gift, seed);
+    const buy = resolveBuyLink({
+      name: gift.name,
+      url: gift.url,
+      storeName: gift.storeName,
+    });
+    return {
+      id: gift.id,
+      name: gift.name,
+      whyItFits: buildSimilarWhy(gift, seed),
+      priceApprox: gift.priceApprox,
+      category: gift.category,
+      matchScore,
+      url: buy.url,
+      storeName: buy.storeName,
+      imageUrl: sanitizeImageUrl(gift.imageUrl),
+    };
+  })
+    .filter((g) => g.matchScore >= 8)
+    .sort((a, b) => b.matchScore - a.matchScore)
+    .slice(0, RESULT_POOL_SIZE);
+
+  return {
+    status: "results",
+    ideas: ranked,
+    parsed,
+    provider: "sample",
+    similarTo: { id: seed.id, name: seed.name },
+    note: `Similar picks to “${seed.name}” from GiftGuru360’s starter gift list.`,
   };
 }
