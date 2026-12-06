@@ -12,7 +12,11 @@ import {
   formatBriefForPrompt,
   shapeIdeasForQuery,
 } from "./personalize";
-import { filterOutSeedMatches } from "./similar";
+import {
+  filterOutSeedMatches,
+  filterToSameGenre,
+  resolveGenreSignature,
+} from "./similar";
 import {
   buildClarifyingQuestions,
   clarificationNote,
@@ -133,9 +137,12 @@ async function searchWithAi(
                   "You find gift alternatives that are closely related to a selected item.",
                   'Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[{"catalogId":"catalog-id","id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://..."}]}',
                   `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
-                  "Similarity rules: stay close in category, style, intended use, and price band when the seed price is known. Prefer neighboring brands/materials/finishes over unrelated categories.",
+                  `HARD GENRE CONSTRAINT: every idea MUST stay in the same product genre/category as the seed (${similarTo.category || resolveGenreSignature(similarTo).category || "infer from seed name"}). Example: a skincare seed → only skincare/beauty-care products; never fashion, gadgets, jewelry, home decor, or other unrelated aisles.`,
+                  "If the seed is a specific product type (skincare, perfume, headphones, watch, coffee, wine, golf), keep that type — do not substitute a different type inside a broad aisle (perfume is not a stand-in for skincare).",
+                  "Within that genre, vary brand/material/finish/price band. Prefer neighboring options in the SAME lane over anything outside it.",
                   "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
-                  "For each idea, whyItFits should briefly say how it relates to the seed AND echo concrete details from the original shopper request when provided (person, occasion, tastes, budget).",
+                  "For each idea, whyItFits should briefly say how it relates to the seed (same genre) AND echo concrete details from the original shopper request when provided (person, occasion, tastes, budget).",
+                  "Set each idea's category to the seed's category (or the same genre label). Only pick catalogId values whose catalog category/tags match that genre.",
                   PERSONALIZATION_RULES,
                   catalogBlock,
                 ].join("\n")
@@ -186,19 +193,26 @@ async function searchWithAi(
     if (similarTo) {
       if (!Array.isArray(json.ideas) || json.ideas.length === 0) return null;
       const ideas = shapeIdeasForQuery(
-        filterOutSeedMatches(mapIdeas(json.ideas), similarTo),
+        filterToSameGenre(
+          filterOutSeedMatches(mapIdeas(json.ideas), similarTo),
+          similarTo,
+        ),
         parsed,
       );
       if (!ideas.length) return null;
       // If enrichment still left almost no Buy links, fall through to sample similar.
       if (buyLinkCoverage(ideas) < 0.4) return null;
+      const lane =
+        resolveGenreSignature(similarTo).productType ||
+        similarTo.category ||
+        "nearby";
       return {
         status: "results",
         ideas,
         parsed,
         provider: "ai",
         similarTo: { id: similarTo.id, name: similarTo.name },
-        note: `Similar picks to “${similarTo.name}”.`,
+        note: `Similar ${lane} picks to “${similarTo.name}”.`,
       };
     }
 

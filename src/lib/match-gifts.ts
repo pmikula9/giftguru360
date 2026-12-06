@@ -4,8 +4,10 @@ import { sanitizeImageUrl } from "./image-urls";
 import { RESULT_POOL_SIZE } from "./pagination";
 import { personalizeWhyItFits, specificityBoost } from "./personalize";
 import {
+  isSameGenreFamily,
   isSameGiftIdentity,
   priceBand,
+  resolveGenreSignature,
   tokenizeSimilarity,
 } from "./similar";
 import type {
@@ -211,13 +213,45 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
   };
 }
 
-function scoreSimilarGift(gift: GiftIdea, seed: SimilarGiftSeed): number {
+function scoreSimilarGift(
+  gift: GiftIdea,
+  seed: SimilarGiftSeed,
+  options?: { requireProductType?: boolean },
+): number {
   if (isSameGiftIdentity(gift, seed)) return -1;
+  // Hard genre/category gate — never cross aisles (skincare ≠ fashion, etc.).
+  if (
+    !isSameGenreFamily(
+      seed,
+      {
+        name: gift.name,
+        category: gift.category,
+        whyItFits: gift.whyItFits,
+        tags: gift.tags,
+      },
+      { requireProductType: options?.requireProductType !== false },
+    )
+  ) {
+    return -1;
+  }
 
   let score = 0;
-  const seedCategory = (seed.category || "").trim().toLowerCase();
-  if (seedCategory && gift.category.toLowerCase() === seedCategory) {
-    score += 28;
+  const seedGenre = resolveGenreSignature(seed);
+  const giftGenre = resolveGenreSignature({
+    name: gift.name,
+    category: gift.category,
+    whyItFits: gift.whyItFits,
+    tags: gift.tags,
+  });
+  if (seedGenre.category && giftGenre.category === seedGenre.category) {
+    score += 36;
+  }
+  if (
+    seedGenre.productType &&
+    giftGenre.productType &&
+    seedGenre.productType === giftGenre.productType
+  ) {
+    score += 22;
   }
 
   const band = priceBand(seed.priceApprox);
@@ -299,46 +333,79 @@ function buildSimilarWhy(
 }
 
 /**
- * Sample-catalog “find similar”: same category / style / use / price band,
+ * Sample-catalog “find similar”: same genre/category (hard), nearby style/price,
  * never the exact seed item (id, title, or product page).
  */
 export function matchSimilarSampleCatalog(
   seed: SimilarGiftSeed,
   parsed: ParsedGiftQuery,
 ): GiftSearchResult {
-  const ranked = GIFT_CATALOG.map((gift) => {
-    const whyItFits = buildSimilarWhy(gift, seed, parsed);
-    const matchScore =
-      scoreSimilarGift(gift, seed) +
-      specificityBoost(
-        {
+  const seedGenre = resolveGenreSignature(seed);
+
+  const rankWith = (requireProductType: boolean) =>
+    GIFT_CATALOG.map((gift) => {
+      const baseScore = scoreSimilarGift(gift, seed, { requireProductType });
+      // Hard rejects (same item / wrong genre) stay out — do not let boosts revive them.
+      if (baseScore < 0) {
+        return {
+          id: gift.id,
           name: gift.name,
-          whyItFits,
+          whyItFits: "",
+          priceApprox: gift.priceApprox,
           category: gift.category,
-        },
-        parsed,
-        gift.tags,
-      );
-    const buy = resolveBuyLink({
-      name: gift.name,
-      url: gift.url,
-      storeName: gift.storeName,
-    });
-    return {
-      id: gift.id,
-      name: gift.name,
-      whyItFits,
-      priceApprox: gift.priceApprox,
-      category: gift.category,
-      matchScore,
-      url: buy?.url ?? null,
-      storeName: buy?.storeName ?? null,
-      imageUrl: sanitizeImageUrl(gift.imageUrl),
-    };
-  })
-    .filter((g) => g.matchScore >= 8)
-    .sort((a, b) => b.matchScore - a.matchScore)
-    .slice(0, RESULT_POOL_SIZE);
+          matchScore: -1,
+          url: null,
+          storeName: null,
+          imageUrl: null as string | null,
+        };
+      }
+      const whyItFits = buildSimilarWhy(gift, seed, parsed);
+      const matchScore =
+        baseScore +
+        specificityBoost(
+          {
+            name: gift.name,
+            whyItFits,
+            category: gift.category,
+          },
+          parsed,
+          gift.tags,
+        );
+      const buy = resolveBuyLink({
+        name: gift.name,
+        url: gift.url,
+        storeName: gift.storeName,
+      });
+      return {
+        id: gift.id,
+        name: gift.name,
+        whyItFits,
+        priceApprox: gift.priceApprox,
+        category: gift.category,
+        matchScore,
+        url: buy?.url ?? null,
+        storeName: buy?.storeName ?? null,
+        imageUrl: sanitizeImageUrl(gift.imageUrl),
+      };
+    })
+      .filter((g) => g.matchScore >= 8)
+      .sort((a, b) => b.matchScore - a.matchScore)
+      .slice(0, RESULT_POOL_SIZE);
+
+  // Prefer strict product-type matches; if the catalog is too thin, stay in the
+  // same category aisle (still never Fashion for a Beauty/skincare seed).
+  let ranked = rankWith(true);
+  let usedStrictType = true;
+  if (!ranked.length && seedGenre.category) {
+    ranked = rankWith(false);
+    usedStrictType = false;
+  }
+
+  const lane =
+    (usedStrictType ? seedGenre.productType : null) ||
+    seed.category ||
+    seedGenre.category ||
+    "nearby";
 
   return {
     status: "results",
@@ -346,6 +413,6 @@ export function matchSimilarSampleCatalog(
     parsed,
     provider: "sample",
     similarTo: { id: seed.id, name: seed.name },
-    note: `Similar picks to “${seed.name}” from GiftGuru360’s starter gift list.`,
+    note: `Similar ${lane} picks to “${seed.name}” from GiftGuru360’s starter gift list.`,
   };
 }
