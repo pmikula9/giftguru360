@@ -16,7 +16,7 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 1. Your words are parsed for occasion, recipient, budget, and likes.
 2. If the request is too generic (e.g. “gift for my mom”), GiftGuru360 asks 2–4 short clarifying prompts first. Answer and search again with richer context.
 3. Specific requests return personalized ideas from AI (when `GIFTGURU_AI_API_KEY` is set) or a curated sample catalog.
-4. Results show a product photo, why it fits, approximate price, and a **Buy** link to a concrete product-detail page (never a store search/results URL). AI picks from a verified product catalog so most cards keep a working Buy button; if no product page is available, Buy is hidden.
+4. Results show a product photo, why it fits, approximate price, and a **Buy** link when a real product-detail page is known (never a store search URL). Grok invents unique ideas from the shopper’s inputs — there is no fixed catalog allowlist on the AI path. If no product page is available, Buy is hidden.
 5. Each idea has **Find similar** — returns closely related alternatives (category, style, use, nearby price) while excluding the exact same item.
 6. When signed in (private Cursor app), open **People** to create profiles for people you buy gifts for, then tap **Save to list** on any idea (including Find similar results) to keep title, photo, buy link, price, and notes on that person’s list.
 

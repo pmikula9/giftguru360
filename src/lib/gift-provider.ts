@@ -1,9 +1,4 @@
-import {
-  buyLinkCoverage,
-  catalogAllowlistForPrompt,
-  mapIdeasWithReliableBuyLinks,
-  type AiIdeaInput,
-} from "./enrich-buy-links";
+import { mapIdeasWithReliableBuyLinks, type AiIdeaInput } from "./enrich-buy-links";
 import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
 import { RESULT_POOL_SIZE } from "./pagination";
 import { parseGiftQuery } from "./parse-query";
@@ -32,8 +27,10 @@ import type {
 /**
  * Pluggable gift search.
  *
- * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. Sample catalog is the fallback.
- * Buy links come from verified catalog PDPs (and sanitized AI PDPs) — never search URLs.
+ * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. The AI invents unique gift
+ * ideas from the shopper’s inputs — no fixed catalog allowlist. Sample catalog
+ * is only a fallback when AI is missing or fails. Buy links attach only when a
+ * real product-detail URL is available; otherwise Buy is hidden (never search URLs).
  * Both paths can return clarifying questions when the request is too generic.
  * “Find similar” skips clarification and excludes the seed item by title/id/product.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
@@ -58,18 +55,19 @@ function mapIdeas(ideas: AiIdeaInput[]): GiftSearchResult["ideas"] {
   return mapIdeasWithReliableBuyLinks(ideas, RESULT_POOL_SIZE);
 }
 
-function catalogPromptBlock(): string {
-  const allowlist = catalogAllowlistForPrompt();
-  return [
-    `VERIFIED_PRODUCT_CATALOG (JSON). Each entry has a real product-detail buy URL already on file — pick these by catalogId:`,
-    JSON.stringify(allowlist),
-    "For each idea set catalogId to one of those ids (unique across the list). Prefer reordering and personalizing whyItFits over inventing new products.",
-    "When the shopper lists tastes/likes, prioritize catalog items whose tags/name clearly match those tastes before filling with weaker matches.",
-    "Keep the catalog product name as `name` when using catalogId (buy pages must match the title). Put personalization in whyItFits, not in made-up product titles.",
-    "You may set url/storeName only when copying from a catalog product you selected; do not invent new URLs or retailer search links.",
-    "Never use amazon.com/s?k=, etsy.com/search, nordstrom.com/sr, target.com/s?searchTerm=, google shopping, or any search/results URL.",
-  ].join("\n");
-}
+const BUY_LINK_RULES = [
+  "Buy links are optional. Only include url when you know a real retailer product-detail page (PDP) for that exact product.",
+  "Never invent, guess, or fabricate URLs. If unsure, omit url and storeName — the UI will hide Buy.",
+  "Never use amazon.com/s?k=, etsy.com/search, nordstrom.com/sr, target.com/s?searchTerm=, google shopping, or any search/results URL.",
+  "Do not map ideas onto a fixed catalog or reuse the same small set of SKUs across different shoppers.",
+].join(" ");
+
+const UNIQUENESS_RULES = [
+  "Invent concrete, specific gift ideas from the shopper’s inputs only — there is no product catalog to pick from.",
+  "Each search must feel unique: vary brands, materials, price bands, and product types based on THIS request’s details.",
+  "Do not recycle a fixed shortlist of the same items across unrelated queries. Tailor every idea to the person described.",
+  "Name real-sounding specific products (brand + item) when helpful; keep whyItFits tightly tied to the request.",
+].join(" ");
 
 const PERSONALIZATION_RULES = [
   "Personalization is mandatory when the request has specifics.",
@@ -115,7 +113,6 @@ async function searchWithAi(
   const brief = buildPersonalizationBrief(parsed);
   const forceResults = options?.forceResults === true;
   const similarTo = normalizeSeed(options?.similarTo);
-  const catalogBlock = catalogPromptBlock();
 
   try {
     const response = await fetch(`${baseUrl}/chat/completions`, {
@@ -126,7 +123,9 @@ async function searchWithAi(
       },
       body: JSON.stringify({
         model,
-        temperature: similarTo ? 0.4 : 0.32,
+        // Slightly higher temperature so repeated searches with the same
+        // inputs still feel varied while staying on-brief.
+        temperature: similarTo ? 0.65 : 0.72,
         max_tokens: 8000,
         response_format: { type: "json_object" },
         messages: [
@@ -135,28 +134,30 @@ async function searchWithAi(
             content: similarTo
               ? [
                   "You find gift alternatives that are closely related to a selected item.",
-                  'Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[{"catalogId":"catalog-id","id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://..."}]}',
+                  'Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}]}',
                   `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
                   `HARD GENRE CONSTRAINT: every idea MUST stay in the same product genre/category as the seed (${similarTo.category || resolveGenreSignature(similarTo).category || "infer from seed name"}). Example: a skincare seed → only skincare/beauty-care products; never fashion, gadgets, jewelry, home decor, or other unrelated aisles.`,
                   "If the seed is a specific product type (skincare, perfume, headphones, watch, coffee, wine, golf), keep that type — do not substitute a different type inside a broad aisle (perfume is not a stand-in for skincare).",
                   "Within that genre, vary brand/material/finish/price band. Prefer neighboring options in the SAME lane over anything outside it.",
                   "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
                   "For each idea, whyItFits should briefly say how it relates to the seed (same genre) AND echo concrete details from the original shopper request when provided (person, occasion, tastes, budget).",
-                  "Set each idea's category to the seed's category (or the same genre label). Only pick catalogId values whose catalog category/tags match that genre.",
+                  "Set each idea's category to the seed's category (or the same genre label).",
+                  UNIQUENESS_RULES,
                   PERSONALIZATION_RULES,
-                  catalogBlock,
+                  BUY_LINK_RULES,
                 ].join("\n")
               : [
-                  "You personalize gift ideas for a real person described in the request. Specific beats generic — use every useful detail the shopper typed.",
-                  'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"catalogId":"catalog-id","id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://..."}]}',
+                  "You invent personalized gift ideas for a real person described in the request. Specific beats generic — use every useful detail the shopper typed.",
+                  'Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}]}',
                   forceResults
                     ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer gifts that still respect any details present; keep whyItFits honest about limited info and never invent fake tastes. Leave clarifyingQuestions empty.`
                     : [
                         'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
                         `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete gift ideas with approximate USD prices tightly tailored to that person. Cover a range of categories and price points only among ideas that still honor the brief; avoid near-duplicates and one-size-fits-all fillers.`,
                       ].join(" "),
+                  UNIQUENESS_RULES,
                   PERSONALIZATION_RULES,
-                  catalogBlock,
+                  BUY_LINK_RULES,
                 ].join("\n"),
           },
           {
@@ -200,8 +201,6 @@ async function searchWithAi(
         parsed,
       );
       if (!ideas.length) return null;
-      // If enrichment still left almost no Buy links, fall through to sample similar.
-      if (buyLinkCoverage(ideas) < 0.4) return null;
       const lane =
         resolveGenreSignature(similarTo).productType ||
         similarTo.category ||
@@ -241,10 +240,6 @@ async function searchWithAi(
     }
 
     const ideas = shapeIdeasForQuery(mapIdeas(json.ideas), parsed);
-    if (buyLinkCoverage(ideas) < 0.4) {
-      // Model ignored the catalog allowlist — prefer sample PDPs over Buy-less AI cards.
-      return null;
-    }
 
     return {
       status: "results",
