@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PersonForm } from "@/components/PersonForm";
 import { SiteHeader } from "@/components/SiteHeader";
+import { personSearchHref } from "@/lib/person-search-query";
 import {
   emptyPersonForm,
   type PersonFormValues,
@@ -192,6 +193,12 @@ export function PersonDetail({ personId }: { personId: string }) {
             </p>
 
             <div className="rise rise-delay-3 mt-6 flex flex-wrap gap-2">
+              <Link
+                href={personSearchHref(person)}
+                className="cta-btn inline-flex h-10 items-center rounded-xl px-5 text-sm"
+              >
+                Find gifts
+              </Link>
               <button
                 type="button"
                 className="similar-btn h-10 rounded-xl px-4 text-sm"
@@ -200,7 +207,7 @@ export function PersonDetail({ personId }: { personId: string }) {
                 {editing ? "Hide edit" : "Edit profile"}
               </button>
               <Link href="/" className="ghost-btn inline-flex h-10 items-center text-sm">
-                Find more gifts
+                Open search
               </Link>
             </div>
 
