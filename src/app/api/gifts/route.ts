@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { jsonPrivate, requirePerson } from "@/lib/auth";
+import { allowGiftSearch } from "@/lib/gift-rate-limit";
 import { giftProvider } from "@/lib/gift-provider";
 import type { SimilarGiftSeed } from "@/lib/types";
 
@@ -19,6 +20,19 @@ function parseSimilarTo(raw: unknown): SimilarGiftSeed | undefined {
 }
 
 export async function POST(request: Request) {
+  const identity = await requirePerson(request);
+  if (identity instanceof Response) return identity;
+
+  if (!allowGiftSearch(identity.sub)) {
+    return jsonPrivate(
+      {
+        error: "You’re searching a little fast — wait a moment and try again.",
+        reason: "rate_limited",
+      },
+      { status: 429 },
+    );
+  }
+
   try {
     const body = (await request.json()) as {
       query?: unknown;
@@ -30,23 +44,23 @@ export async function POST(request: Request) {
     const similarTo = parseSimilarTo(body.similarTo);
 
     if (!similarTo && !query.trim()) {
-      return NextResponse.json(
+      return jsonPrivate(
         { error: "Please describe the gift you’re looking for." },
         { status: 400 },
       );
     }
 
     if (query.length > 800) {
-      return NextResponse.json(
+      return jsonPrivate(
         { error: "Keep your request under 800 characters." },
         { status: 400 },
       );
     }
 
     const result = await giftProvider.search(query, { forceResults, similarTo });
-    return NextResponse.json(result);
+    return jsonPrivate(result);
   } catch {
-    return NextResponse.json(
+    return jsonPrivate(
       { error: "Something went wrong finding gifts. Try again." },
       { status: 500 },
     );

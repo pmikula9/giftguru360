@@ -135,7 +135,12 @@ export function GiftSearch() {
       if (!response.ok) {
         setResult(null);
         setPage(1);
-        setError(data.error || "Couldn’t find gifts right now.");
+        setError(
+          data.error ||
+            (response.status === 401
+              ? "Sign in to search for gifts."
+              : "Couldn’t find gifts right now."),
+        );
         return;
       }
 
