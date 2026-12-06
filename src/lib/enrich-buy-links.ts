@@ -12,6 +12,9 @@ export type AiIdeaInput = {
   url?: string;
   storeName?: string;
   imageUrl?: string;
+  /** Optional taste/angle label from the diversity contract. */
+  primaryAngle?: string;
+  primaryTaste?: string;
 };
 
 /**
@@ -36,6 +39,11 @@ export function mapIdeasWithReliableBuyLinks(
       storeName: idea.storeName,
     });
 
+    const angleRaw =
+      (typeof idea.primaryAngle === "string" && idea.primaryAngle.trim()) ||
+      (typeof idea.primaryTaste === "string" && idea.primaryTaste.trim()) ||
+      "";
+
     mapped.push({
       id: (typeof idea.id === "string" && idea.id.trim()) || `ai-${index}`,
       name,
@@ -46,6 +54,7 @@ export function mapIdeasWithReliableBuyLinks(
       url: buy?.url ?? null,
       storeName: buy?.storeName ?? null,
       imageUrl: sanitizeImageUrl(idea.imageUrl) || null,
+      primaryAngle: angleRaw ? angleRaw.slice(0, 80) : null,
     });
   }
 
