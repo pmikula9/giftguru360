@@ -122,7 +122,7 @@ export function GiftSearch() {
                 category: similarTo.category,
                 priceApprox: similarTo.priceApprox,
                 whyItFits: similarTo.whyItFits,
-                url: similarTo.url,
+                url: similarTo.url ?? undefined,
               }
             : undefined,
         }),
@@ -484,15 +484,17 @@ export function GiftSearch() {
                             {idea.whyItFits}
                           </p>
                           <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                            <a
-                              href={idea.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="buy-link inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
-                            >
-                              Buy at {idea.storeName}
-                              <span aria-hidden="true">↗</span>
-                            </a>
+                            {idea.url && idea.storeName ? (
+                              <a
+                                href={idea.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="buy-link inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
+                              >
+                                Buy at {idea.storeName}
+                                <span aria-hidden="true">↗</span>
+                              </a>
+                            ) : null}
                             <button
                               type="button"
                               className="similar-btn inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-medium"

@@ -129,8 +129,8 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
       priceApprox: gift.priceApprox,
       category: gift.category,
       matchScore,
-      url: buy.url,
-      storeName: buy.storeName,
+      url: buy?.url ?? null,
+      storeName: buy?.storeName ?? null,
       imageUrl: sanitizeImageUrl(gift.imageUrl),
     };
   })
@@ -248,8 +248,8 @@ export function matchSimilarSampleCatalog(
       priceApprox: gift.priceApprox,
       category: gift.category,
       matchScore,
-      url: buy.url,
-      storeName: buy.storeName,
+      url: buy?.url ?? null,
+      storeName: buy?.storeName ?? null,
       imageUrl: sanitizeImageUrl(gift.imageUrl),
     };
   })
