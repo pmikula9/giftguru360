@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PersonForm } from "@/components/PersonForm";
 import { SiteHeader } from "@/components/SiteHeader";
+import { personSearchHref } from "@/lib/person-search-query";
 import {
   emptyPersonForm,
   type PersonFormValues,
@@ -197,6 +198,12 @@ export function PeopleManager() {
                       ) : null}
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      <Link
+                        href={personSearchHref(person)}
+                        className="cta-btn inline-flex h-10 items-center rounded-xl px-4 text-sm"
+                      >
+                        Find gifts
+                      </Link>
                       <Link
                         href={`/people/${person.id}`}
                         className="similar-btn inline-flex h-10 items-center rounded-xl px-4 text-sm"

@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useId, useState } from "react";
+import { FormEvent, useEffect, useId, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { SaveToListDialog } from "@/components/SaveToListDialog";
 import { SiteHeader } from "@/components/SiteHeader";
 import { PAGE_SIZE } from "@/lib/pagination";
@@ -80,6 +81,8 @@ function combineQuery(base: string, details: string): string {
 export function GiftSearch() {
   const inputId = useId();
   const detailsId = useId();
+  const searchParams = useSearchParams();
+  const profileSearchStarted = useRef(false);
   const [query, setQuery] = useState("");
   const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
@@ -89,6 +92,7 @@ export function GiftSearch() {
   const [baseQuery, setBaseQuery] = useState("");
   const [page, setPage] = useState(1);
   const [saveIdea, setSaveIdea] = useState<GiftResultIdea | null>(null);
+  const [preferredPersonId, setPreferredPersonId] = useState("");
 
   async function runSearch(
     nextQuery: string,
@@ -170,12 +174,28 @@ export function GiftSearch() {
     }
   }
 
+  const runSearchRef = useRef(runSearch);
+  runSearchRef.current = runSearch;
+
+  // Landing from People → “Find gifts”: seed the box and search once.
+  useEffect(() => {
+    if (profileSearchStarted.current) return;
+    const q = searchParams.get("q")?.trim() ?? "";
+    if (!q) return;
+    profileSearchStarted.current = true;
+    const person = searchParams.get("person")?.trim() ?? "";
+    setQuery(q);
+    if (person) setPreferredPersonId(person);
+    void runSearchRef.current(q);
+  }, [searchParams]);
+
   function findSimilar(idea: GiftResultIdea) {
     void runSearch(baseQuery || query, { similarTo: idea });
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setPreferredPersonId("");
     void runSearch(query);
   }
 
@@ -592,6 +612,7 @@ export function GiftSearch() {
         <SaveToListDialog
           idea={saveIdea}
           open
+          preferredPersonId={preferredPersonId || undefined}
           onClose={() => setSaveIdea(null)}
         />
       ) : null}

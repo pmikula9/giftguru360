@@ -8,9 +8,16 @@ type Props = {
   idea: GiftResultIdea;
   open: boolean;
   onClose: () => void;
+  /** When set, pre-select this person in the save dialog (e.g. search-from-profile). */
+  preferredPersonId?: string;
 };
 
-export function SaveToListDialog({ idea, open, onClose }: Props) {
+export function SaveToListDialog({
+  idea,
+  open,
+  onClose,
+  preferredPersonId,
+}: Props) {
   const titleId = useId();
   const [people, setPeople] = useState<PersonProfile[]>([]);
   const [loading, setLoading] = useState(false);
@@ -44,7 +51,11 @@ export function SaveToListDialog({ idea, open, onClose }: Props) {
         if (!cancelled) {
           const list = data.people ?? [];
           setPeople(list);
-          setPersonId(list[0]?.id ?? "");
+          const preferred =
+            preferredPersonId && list.some((p) => p.id === preferredPersonId)
+              ? preferredPersonId
+              : list[0]?.id ?? "";
+          setPersonId(preferred);
         }
       } catch {
         if (!cancelled) setError("Network hiccup — try again.");
@@ -55,7 +66,7 @@ export function SaveToListDialog({ idea, open, onClose }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, preferredPersonId]);
 
   useEffect(() => {
     if (!open) return;
