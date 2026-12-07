@@ -383,6 +383,36 @@ body {
   outline-offset: 3px;
 }
 
+.load-more-btn {
+  border: 1px solid rgba(212, 176, 122, 0.45);
+  background: linear-gradient(
+    135deg,
+    rgba(212, 176, 122, 0.22),
+    rgba(111, 155, 134, 0.14)
+  );
+  color: var(--champagne);
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.load-more-btn:hover:not(:disabled) {
+  border-color: rgba(212, 176, 122, 0.75);
+  transform: translateY(-1px);
+}
+
+.load-more-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.load-more-btn:focus-visible {
+  outline: 2px solid var(--champagne);
+  outline-offset: 3px;
+}
+
 @media (min-width: 640px) {
   .product-thumb {
     width: 5rem;

@@ -291,6 +291,20 @@ function areNearDuplicates(a: GiftResultIdea, b: GiftResultIdea): boolean {
 }
 
 /**
+ * Drop candidates that are near-duplicates of already-shown ideas
+ * (used when expanding past the first result pool).
+ */
+export function filterNearDuplicatesOf(
+  candidates: GiftResultIdea[],
+  against: GiftResultIdea[],
+): GiftResultIdea[] {
+  if (!against.length) return candidates;
+  return candidates.filter(
+    (candidate) => !against.some((shown) => areNearDuplicates(candidate, shown)),
+  );
+}
+
+/**
  * Soft near-duplicate collapse: prefer the higher-scoring idea when titles or
  * brand+type collide. Near-dupes move to the end rather than disappearing —
  * if unique coverage falls below a soft floor, promote deferred clones back

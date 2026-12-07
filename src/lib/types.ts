@@ -80,6 +80,13 @@ export type GiftSearchResult = {
     id?: string;
     name: string;
   };
+  /** True when this payload is a continuation batch to append (not replace). */
+  expanded?: boolean;
+  /**
+   * Whether another expand is worth trying. False when the provider is
+   * exhausted (e.g. sample catalog fully shown) or returned nothing new.
+   */
+  moreAvailable?: boolean;
 };
 
 export type GiftSearchOptions = {
@@ -87,6 +94,17 @@ export type GiftSearchOptions = {
   forceResults?: boolean;
   /** When set, search for gifts similar to this item (never the same item). */
   similarTo?: SimilarGiftSeed;
+  /**
+   * Continue past an existing idea pool: invent another bounded batch,
+   * never ask clarifying questions, and avoid already-shown titles.
+   */
+  expand?: boolean;
+  /** Titles (and optional ids/urls) already shown — skip near-duplicates. */
+  excludeIdeas?: Array<{ id?: string; name: string; url?: string | null }>;
+  /** Titles the shopper disliked — steer away when present. */
+  dislikedTitles?: string[];
+  /** Titles the shopper liked — gently prefer more like these when present. */
+  likedTitles?: string[];
 };
 
 export type GiftSearchProvider = {

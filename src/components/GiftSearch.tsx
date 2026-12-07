@@ -57,6 +57,7 @@ export function GiftSearch() {
   const [query, setQuery] = useState("");
   const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
+  const [expanding, setExpanding] = useState(false);
   const [similarLoadingId, setSimilarLoadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GiftSearchResult | null>(null);
@@ -64,6 +65,16 @@ export function GiftSearch() {
   const [page, setPage] = useState(1);
   const [saveIdea, setSaveIdea] = useState<GiftResultIdea | null>(null);
   const [preferredPersonId, setPreferredPersonId] = useState("");
+  /** When false, Next / Load more stops requesting more batches. */
+  const [canExpandMore, setCanExpandMore] = useState(true);
+  /** Last Find-similar seed so expand stays in the same genre. */
+  const [similarSeed, setSimilarSeed] = useState<GiftResultIdea | null>(null);
+  /**
+   * Person feedback titles (thumbs) when present — expand steers with these.
+   * Empty until thumbs UI lands; expand still works without them.
+   */
+  const [likedTitles] = useState<string[]>([]);
+  const [dislikedTitles] = useState<string[]>([]);
 
   async function runSearch(
     nextQuery: string,
@@ -83,8 +94,15 @@ export function GiftSearch() {
     }
 
     setLoading(true);
-    if (similarTo) setSimilarLoadingId(similarTo.id);
+    setExpanding(false);
+    if (similarTo) {
+      setSimilarLoadingId(similarTo.id);
+      setSimilarSeed(similarTo);
+    } else {
+      setSimilarSeed(null);
+    }
     setError(null);
+    setCanExpandMore(true);
 
     try {
       const response = await fetch("/api/gifts", {
@@ -123,6 +141,7 @@ export function GiftSearch() {
 
       setResult(data);
       setPage(1);
+      setCanExpandMore(data.moreAvailable !== false);
       if (data.status === "needs_clarification") {
         setBaseQuery(trimmed);
         setDetails("");
@@ -166,6 +185,119 @@ export function GiftSearch() {
     void runSearch(baseQuery || query, { similarTo: idea });
   }
 
+  async function loadMoreIdeas() {
+    if (loading || expanding || !result || result.status !== "results") return;
+    if (!canExpandMore) return;
+
+    const searchQuery = (baseQuery || query).trim();
+    if (!searchQuery && !result.similarTo) {
+      setError("Tell me a little about who you’re shopping for.");
+      return;
+    }
+
+    setExpanding(true);
+    setError(null);
+
+    try {
+      const excludeIdeas = result.ideas.map((idea) => ({
+        id: idea.id,
+        name: idea.name,
+        url: idea.url,
+      }));
+      const seed = result.similarTo ? similarSeed : null;
+
+      const response = await fetch("/api/gifts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: searchQuery || seed?.name || result.similarTo?.name || "",
+          expand: true,
+          forceResults: true,
+          excludeIdeas,
+          dislikedTitles,
+          likedTitles,
+          similarTo:
+            result.similarTo && seed
+              ? {
+                  id: seed.id,
+                  name: seed.name,
+                  category: seed.category,
+                  priceApprox: seed.priceApprox,
+                  whyItFits: seed.whyItFits,
+                  ...(seed.url ? { url: seed.url } : {}),
+                }
+              : result.similarTo
+                ? {
+                    id: result.similarTo.id,
+                    name: result.similarTo.name,
+                  }
+                : undefined,
+        }),
+      });
+      const data = (await response.json()) as GiftSearchResult & { error?: string };
+
+      if (!response.ok) {
+        setError(
+          data.error ||
+            (response.status === 401
+              ? "Sign in to search for gifts."
+              : "Couldn’t find more ideas right now."),
+        );
+        return;
+      }
+
+      if (data.status !== "results") {
+        // Expand must never flip back to clarifying — treat as exhausted.
+        setCanExpandMore(false);
+        setError("Couldn’t find more ideas without more detail — try refining your search.");
+        return;
+      }
+
+      const existingKeys = new Set(
+        result.ideas.map((idea) => `${idea.id}::${idea.name.toLowerCase()}`),
+      );
+      const fresh = data.ideas.filter((idea) => {
+        const key = `${idea.id}::${idea.name.toLowerCase()}`;
+        if (existingKeys.has(key)) return false;
+        existingKeys.add(key);
+        return true;
+      });
+
+      if (!fresh.length) {
+        setCanExpandMore(false);
+        setResult({
+          ...result,
+          moreAvailable: false,
+          note: data.note || result.note,
+        });
+        return;
+      }
+
+      const mergedIdeas = [...result.ideas, ...fresh];
+      const nextPage = Math.floor(result.ideas.length / PAGE_SIZE) + 1;
+      setResult({
+        ...result,
+        ideas: mergedIdeas,
+        provider: data.provider || result.provider,
+        note: data.note || result.note,
+        moreAvailable: data.moreAvailable !== false,
+        expanded: true,
+      });
+      setCanExpandMore(data.moreAvailable !== false);
+      setPage(nextPage);
+      requestAnimationFrame(() => {
+        document.getElementById("gift-results")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
+    } catch {
+      setError("Network hiccup — please try again.");
+    } finally {
+      setExpanding(false);
+    }
+  }
+
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPreferredPersonId("");
@@ -196,12 +328,16 @@ export function GiftSearch() {
     result?.status === "results"
       ? result.ideas.slice(pageStart, pageStart + PAGE_SIZE)
       : [];
+  const onLastLoadedPage = safePage >= totalPages;
+  const busy = loading || expanding;
   const rangeLabel =
     totalIdeas === 0
       ? null
       : totalIdeas === 1
         ? "Showing 1 idea"
-        : `Showing ${pageStart + 1}–${Math.min(pageStart + PAGE_SIZE, totalIdeas)} of ${totalIdeas}`;
+        : `Showing ${pageStart + 1}–${Math.min(pageStart + PAGE_SIZE, totalIdeas)} of ${totalIdeas}${
+            canExpandMore ? "+" : ""
+          }`;
 
   function goToPage(next: number) {
     const clamped = Math.min(Math.max(next, 1), totalPages);
@@ -212,6 +348,16 @@ export function GiftSearch() {
         block: "start",
       });
     });
+  }
+
+  function onNext() {
+    if (!onLastLoadedPage) {
+      goToPage(safePage + 1);
+      return;
+    }
+    if (canExpandMore && !busy) {
+      void loadMoreIdeas();
+    }
   }
 
   return (
@@ -309,7 +455,7 @@ export function GiftSearch() {
               </div>
               <button
                 type="submit"
-                disabled={loading}
+                disabled={busy}
                 className="cta-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-base"
               >
                 {loading ? "Finding ideas…" : "Find gift ideas"}
@@ -380,7 +526,7 @@ export function GiftSearch() {
                     <button
                       type="button"
                       className="text-left text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
-                      disabled={loading}
+                      disabled={busy}
                       onClick={() => {
                         void runSearch(baseQuery || query, { forceResults: true });
                       }}
@@ -389,7 +535,7 @@ export function GiftSearch() {
                     </button>
                     <button
                       type="submit"
-                      disabled={loading}
+                      disabled={busy}
                       className="cta-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-base"
                     >
                       {loading ? "Finding ideas…" : "Search with these details"}
@@ -420,7 +566,11 @@ export function GiftSearch() {
                     {rangeLabel ? (
                       <p className="mt-2 text-sm text-mist">
                         {rangeLabel}
-                        {totalPages > 1 ? ` · Page ${safePage} of ${totalPages}` : null}
+                        {totalPages > 1
+                          ? ` · Page ${safePage} of ${totalPages}${canExpandMore ? "+" : ""}`
+                          : canExpandMore
+                            ? " · more available"
+                            : null}
                       </p>
                     ) : null}
                   </div>
@@ -500,7 +650,7 @@ export function GiftSearch() {
                             <button
                               type="button"
                               className="similar-btn inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-medium"
-                              disabled={loading}
+                              disabled={busy}
                               onClick={() => findSimilar(idea)}
                             >
                               {similarLoadingId === idea.id
@@ -521,7 +671,7 @@ export function GiftSearch() {
                   ))}
                 </ul>
 
-                {totalPages > 1 ? (
+                {totalIdeas > 0 ? (
                   <nav
                     className="pagination fade mt-10"
                     aria-label="Gift idea pages"
@@ -529,41 +679,69 @@ export function GiftSearch() {
                     <button
                       type="button"
                       className="pagination__btn"
-                      disabled={safePage <= 1}
+                      disabled={safePage <= 1 || busy}
                       onClick={() => goToPage(safePage - 1)}
                     >
                       Previous
                     </button>
-                    <div className="pagination__pages" role="list">
-                      {Array.from({ length: totalPages }, (_, i) => i + 1).map(
-                        (pageNum) => (
-                          <button
-                            key={pageNum}
-                            type="button"
-                            role="listitem"
-                            className={
-                              pageNum === safePage
-                                ? "pagination__page pagination__page--current"
-                                : "pagination__page"
-                            }
-                            aria-current={pageNum === safePage ? "page" : undefined}
-                            aria-label={`Page ${pageNum}`}
-                            onClick={() => goToPage(pageNum)}
-                          >
-                            {pageNum}
-                          </button>
-                        ),
-                      )}
-                    </div>
+                    {totalPages > 1 ? (
+                      <div className="pagination__pages" role="list">
+                        {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                          (pageNum) => (
+                            <button
+                              key={pageNum}
+                              type="button"
+                              role="listitem"
+                              className={
+                                pageNum === safePage
+                                  ? "pagination__page pagination__page--current"
+                                  : "pagination__page"
+                              }
+                              aria-current={pageNum === safePage ? "page" : undefined}
+                              aria-label={`Page ${pageNum}`}
+                              disabled={busy}
+                              onClick={() => goToPage(pageNum)}
+                            >
+                              {pageNum}
+                            </button>
+                          ),
+                        )}
+                      </div>
+                    ) : null}
                     <button
                       type="button"
                       className="pagination__btn"
-                      disabled={safePage >= totalPages}
-                      onClick={() => goToPage(safePage + 1)}
+                      disabled={
+                        busy || (onLastLoadedPage && !canExpandMore)
+                      }
+                      onClick={onNext}
                     >
-                      Next
+                      {expanding
+                        ? "Finding more…"
+                        : onLastLoadedPage && canExpandMore
+                          ? "Next · more ideas"
+                          : "Next"}
                     </button>
                   </nav>
+                ) : null}
+
+                {totalIdeas > 0 && onLastLoadedPage && canExpandMore ? (
+                  <div className="fade mt-6 flex justify-center">
+                    <button
+                      type="button"
+                      className="load-more-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-sm font-medium"
+                      disabled={busy}
+                      onClick={() => void loadMoreIdeas()}
+                    >
+                      {expanding ? "Finding more ideas…" : "Load more ideas"}
+                    </button>
+                  </div>
+                ) : null}
+
+                {expanding ? (
+                  <p className="fade mt-4 text-center text-sm text-mist" aria-live="polite">
+                    Expanding the search for fresh ideas…
+                  </p>
                 ) : null}
 
                 {!totalIdeas ? (

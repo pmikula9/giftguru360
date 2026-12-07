@@ -1,10 +1,16 @@
 import {
   anglesFromQuery,
+  filterNearDuplicatesOf,
   selectMultiPassAngles,
 } from "./diversity";
 import { mapIdeasWithReliableBuyLinks, type AiIdeaInput } from "./enrich-buy-links";
+import {
+  sanitizeExcludeIdeas,
+  sanitizeTitleList,
+  titleMatchesAny,
+} from "./expand-ideas";
 import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
-import { RESULT_POOL_SIZE } from "./pagination";
+import { EXPAND_BATCH_SIZE, RESULT_POOL_SIZE } from "./pagination";
 import { parseGiftQuery } from "./parse-query";
 import {
   buildPersonalizationBrief,
@@ -16,6 +22,8 @@ import {
   buildSimilarSeedBrief,
   filterOutSeedMatches,
   filterToSameGenre,
+  isSameGiftIdentity,
+  normalizeGiftTitle,
   resolveGenreSignature,
 } from "./similar";
 import {
@@ -24,6 +32,7 @@ import {
   isQuerySpecificEnough,
 } from "./specificity";
 import type {
+  GiftResultIdea,
   GiftSearchOptions,
   GiftSearchProvider,
   GiftSearchResult,
@@ -73,8 +82,68 @@ function normalizeQuestions(raw: unknown): string[] {
     .slice(0, 4);
 }
 
-function mapIdeas(ideas: AiIdeaInput[]): GiftSearchResult["ideas"] {
-  return mapIdeasWithReliableBuyLinks(ideas, RESULT_POOL_SIZE);
+function mapIdeas(
+  ideas: AiIdeaInput[],
+  poolSize: number = RESULT_POOL_SIZE,
+): GiftSearchResult["ideas"] {
+  return mapIdeasWithReliableBuyLinks(ideas, poolSize);
+}
+
+function normalizeExpandHints(options?: GiftSearchOptions): {
+  excludeIdeas: Array<{ id?: string; name: string; url?: string | null }>;
+  dislikedTitles: string[];
+  likedTitles: string[];
+} {
+  return {
+    excludeIdeas: sanitizeExcludeIdeas(options?.excludeIdeas),
+    dislikedTitles: sanitizeTitleList(options?.dislikedTitles),
+    likedTitles: sanitizeTitleList(options?.likedTitles),
+  };
+}
+
+function filterExpandedIdeas(
+  candidates: GiftResultIdea[],
+  excludeIdeas: Array<{ id?: string; name: string; url?: string | null }>,
+  dislikedTitles: string[],
+): GiftResultIdea[] {
+  const against: GiftResultIdea[] = excludeIdeas.map((item, index) => ({
+    id: item.id || `shown-${index}`,
+    name: item.name,
+    whyItFits: "",
+    priceApprox: 0,
+    category: "",
+    matchScore: 0,
+    url: item.url ?? null,
+    storeName: null,
+    imageUrl: null,
+  }));
+
+  let next = filterNearDuplicatesOf(candidates, against);
+  next = next.filter(
+    (idea) =>
+      !excludeIdeas.some((shown) =>
+        isSameGiftIdentity(idea, {
+          id: shown.id,
+          name: shown.name,
+          url: shown.url ?? undefined,
+        }),
+      ),
+  );
+  if (dislikedTitles.length) {
+    next = next.filter((idea) => !titleMatchesAny(idea.name, dislikedTitles));
+  }
+  // Stable unique ids so appended pages don't collide with the first pool.
+  const used = new Set(
+    excludeIdeas
+      .map((item) => item.id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
+  return next.map((idea, index) => {
+    let id = idea.id?.trim() || `expand-${index}`;
+    if (used.has(id)) id = `expand-${normalizeGiftTitle(idea.name).slice(0, 40) || index}`;
+    used.add(id);
+    return { ...idea, id };
+  });
 }
 
 const BUY_LINK_RULES = [
@@ -305,6 +374,65 @@ function buildAngleUserPrompt(
   ].join("\n");
 }
 
+function buildExpandSystemPrompt(batchSize: number): string {
+  return [
+    "You invent MORE personalized gift ideas for a shopper who already browsed a first batch and asked for additional ideas.",
+    `Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[${IDEA_JSON_FIELDS}]}`,
+    `Always set status to "results" and leave clarifyingQuestions empty. Return about ${batchSize} NEW concrete gift ideas (not a huge dump — about ${batchSize} is the target).`,
+    "This is a continuation: do NOT ask clarifying questions. Invent fresh ideas that still honor the original brief.",
+    "CRITICAL: Never repeat titles already shown (exact or trivial rewordings). Prefer different brands, product types, and materials than the excluded list.",
+    "When multiple tastes/angles exist, keep covering them — fill gaps and vary product types within each angle.",
+    "If disliked titles are listed, steer clearly away from those products and near-clones.",
+    "If liked titles are listed, gently prefer neighboring ideas in a similar spirit without cloning them.",
+    DEEPER_THINKING_RULES,
+    UNIQUENESS_RULES,
+    PERSONALIZATION_RULES,
+    DIVERSITY_CONTRACT,
+    BUY_LINK_RULES,
+    IMAGE_RULES,
+  ].join("\n");
+}
+
+function buildExpandUserPrompt(
+  query: string,
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+  excludeTitles: string[],
+  dislikedTitles: string[],
+  likedTitles: string[],
+  batchSize: number,
+  similarTo?: SimilarGiftSeed | null,
+): string {
+  const lines = [
+    `Gift request: ${query}`,
+    `Parsed hints: ${JSON.stringify(parsed)}`,
+    formatBriefForPrompt(brief),
+    formatAnglesForPrompt(parsed, brief),
+    `CONTINUATION: invent about ${batchSize} NEW ideas the shopper has not seen yet.`,
+    `Already shown titles (do not repeat or near-duplicate): ${JSON.stringify(excludeTitles)}`,
+  ];
+  if (dislikedTitles.length) {
+    lines.push(
+      `Disliked titles (steer away; shopper feedback): ${JSON.stringify(dislikedTitles)}`,
+    );
+  }
+  if (likedTitles.length) {
+    lines.push(
+      `Liked titles (prefer more in this spirit, without cloning): ${JSON.stringify(likedTitles)}`,
+    );
+  }
+  if (similarTo) {
+    lines.push(
+      `This continuation is for Find similar — stay in the same genre as: ${similarTo.name} (${similarTo.category || "infer genre"}). Never return the seed itself.`,
+    );
+    lines.push(buildSimilarSeedBrief(similarTo));
+  }
+  lines.push(
+    "Vary brands, materials, price bands, and product types vs the already-shown list while staying on-brief.",
+  );
+  return lines.join("\n");
+}
+
 function ideasFromPayload(payload: AiPayload | null): AiIdeaInput[] {
   if (!payload || !Array.isArray(payload.ideas)) return [];
   return payload.ideas.filter(
@@ -362,12 +490,96 @@ async function searchMultiAngleWithAi(
   return settled.flat();
 }
 
+async function expandWithAi(
+  query: string,
+  options: GiftSearchOptions,
+): Promise<GiftSearchResult | null> {
+  const apiKey = process.env.GIFTGURU_AI_API_KEY;
+  if (!apiKey) return null;
+
+  const parsed = parseGiftQuery(query);
+  const brief = buildPersonalizationBrief(parsed);
+  const similarTo = normalizeSeed(options.similarTo);
+  const { excludeIdeas, dislikedTitles, likedTitles } = normalizeExpandHints(options);
+  const excludeTitles = excludeIdeas.map((item) => item.name);
+  const batchSize = EXPAND_BATCH_SIZE;
+
+  try {
+    // One continuation call (not a full multi-angle fan-out) to keep latency/cost bounded.
+    const config = resolveGrokConfig(apiKey, similarTo ? 0.7 : 0.78, 5500);
+    const system = similarTo
+      ? [
+          buildSimilarSystemPrompt(similarTo),
+          `CONTINUATION BATCH: return about ${batchSize} NEW alternatives only.`,
+          "Do not ask clarifying questions. Skip anything already shown or disliked.",
+        ].join("\n")
+      : buildExpandSystemPrompt(batchSize);
+    const json = await callGrokChat(
+      config,
+      system,
+      buildExpandUserPrompt(
+        query,
+        parsed,
+        brief,
+        excludeTitles,
+        dislikedTitles,
+        likedTitles,
+        batchSize,
+        similarTo,
+      ),
+    );
+    if (!json) return null;
+
+    let mapped = mapIdeas(ideasFromPayload(json), batchSize + 4);
+    if (similarTo) {
+      mapped = filterToSameGenre(filterOutSeedMatches(mapped, similarTo), similarTo);
+    }
+    const ideas = filterExpandedIdeas(
+      shapeIdeasForQuery(mapped, parsed),
+      excludeIdeas,
+      dislikedTitles,
+    ).slice(0, batchSize);
+
+    const lane = similarTo
+      ? resolveGenreSignature(similarTo).productType ||
+        similarTo.category ||
+        "nearby"
+      : null;
+
+    return {
+      status: "results",
+      ideas,
+      parsed,
+      provider: "ai",
+      expanded: true,
+      moreAvailable: ideas.length > 0,
+      similarTo: similarTo
+        ? { id: similarTo.id, name: similarTo.name }
+        : undefined,
+      note: similarTo
+        ? ideas.length
+          ? `More similar ${lane} picks to “${similarTo.name}”.`
+          : `Couldn’t find more unique ${lane} picks right now.`
+        : ideas.length
+          ? "More ideas for this search."
+          : "Couldn’t find more unique ideas right now — try again in a moment.",
+    };
+  } catch (error) {
+    console.error("AI gift expand error", error);
+    return null;
+  }
+}
+
 async function searchWithAi(
   query: string,
   options?: GiftSearchOptions,
 ): Promise<GiftSearchResult | null> {
   const apiKey = process.env.GIFTGURU_AI_API_KEY;
   if (!apiKey) return null;
+
+  if (options?.expand === true) {
+    return expandWithAi(query, options);
+  }
 
   const parsed = parseGiftQuery(query);
   const brief = buildPersonalizationBrief(parsed);
@@ -410,6 +622,7 @@ async function searchWithAi(
         provider: "ai",
         similarTo: { id: similarTo.id, name: similarTo.name },
         note: `Similar ${lane} picks to “${similarTo.name}”.`,
+        moreAvailable: true,
       };
     }
 
@@ -435,6 +648,7 @@ async function searchWithAi(
             ideas,
             parsed,
             provider: "ai",
+            moreAvailable: true,
           };
         }
       }
@@ -481,6 +695,7 @@ async function searchWithAi(
       ideas,
       parsed,
       provider: "ai",
+      moreAvailable: true,
     };
   } catch (error) {
     console.error("AI gift search error", error);
@@ -491,12 +706,31 @@ async function searchWithAi(
 function searchSample(query: string, options?: GiftSearchOptions): GiftSearchResult {
   const parsed = parseGiftQuery(query);
   const similarTo = normalizeSeed(options?.similarTo);
+  const expanding = options?.expand === true;
+  const { excludeIdeas, dislikedTitles } = normalizeExpandHints(options);
 
   if (similarTo) {
-    return matchSimilarSampleCatalog(similarTo, parsed);
+    const matched = matchSimilarSampleCatalog(similarTo, parsed);
+    if (!expanding) {
+      return { ...matched, moreAvailable: matched.ideas.length > 0 };
+    }
+    const ideas = filterExpandedIdeas(
+      matched.ideas,
+      excludeIdeas,
+      dislikedTitles,
+    ).slice(0, EXPAND_BATCH_SIZE);
+    return {
+      ...matched,
+      ideas,
+      expanded: true,
+      moreAvailable: false,
+      note: ideas.length
+        ? "More nearby alternatives from GiftGuru360’s starter gift list."
+        : "No more starter-list alternatives for this item.",
+    };
   }
 
-  if (!options?.forceResults && !isQuerySpecificEnough(parsed)) {
+  if (!expanding && !options?.forceResults && !isQuerySpecificEnough(parsed)) {
     return {
       status: "needs_clarification",
       ideas: [],
@@ -508,9 +742,30 @@ function searchSample(query: string, options?: GiftSearchOptions): GiftSearchRes
   }
 
   const matched = matchSampleCatalog(parsed);
+  if (!expanding) {
+    return {
+      ...matched,
+      status: "results",
+      moreAvailable: true,
+    };
+  }
+
+  const ideas = filterExpandedIdeas(
+    matched.ideas,
+    excludeIdeas,
+    dislikedTitles,
+  ).slice(0, EXPAND_BATCH_SIZE);
+
   return {
     ...matched,
     status: "results",
+    ideas,
+    expanded: true,
+    // Sample catalog is finite — once we've filtered shown items, don't keep spinning.
+    moreAvailable: false,
+    note: ideas.length
+      ? "More picks from GiftGuru360’s starter gift list."
+      : "No more starter-list ideas for this search — try richer details or reconnect AI.",
   };
 }
 
@@ -518,16 +773,32 @@ export const giftProvider: GiftSearchProvider = {
   async search(query: string, options?: GiftSearchOptions): Promise<GiftSearchResult> {
     const similarTo = normalizeSeed(options?.similarTo);
     const trimmed = query.trim();
+    const expanding = options?.expand === true;
 
     if (similarTo) {
       // Similar search always returns ideas (never clarifying prompts).
       const contextQuery = trimmed || similarTo.name;
-      const ai = await searchWithAi(contextQuery, { ...options, similarTo });
+      const ai = await searchWithAi(contextQuery, {
+        ...options,
+        similarTo,
+        forceResults: true,
+      });
       if (ai) return ai;
-      return searchSample(contextQuery, { ...options, similarTo });
+      return searchSample(contextQuery, { ...options, similarTo, forceResults: true });
     }
 
     if (!trimmed) {
+      if (expanding) {
+        return {
+          status: "results",
+          ideas: [],
+          parsed: { raw: "", likes: [] },
+          provider: "sample",
+          expanded: true,
+          moreAvailable: false,
+          note: "Enter a gift request to get ideas.",
+        };
+      }
       return {
         status: "needs_clarification",
         ideas: [],
@@ -538,9 +809,14 @@ export const giftProvider: GiftSearchProvider = {
       };
     }
 
-    const ai = await searchWithAi(trimmed, options);
+    // Expand never asks clarifying questions — force results on every path.
+    const searchOptions: GiftSearchOptions | undefined = expanding
+      ? { ...options, forceResults: true, expand: true }
+      : options;
+
+    const ai = await searchWithAi(trimmed, searchOptions);
     if (ai) return ai;
 
-    return searchSample(trimmed, options);
+    return searchSample(trimmed, searchOptions);
   },
 };
