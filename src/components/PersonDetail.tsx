@@ -256,17 +256,29 @@ export function PersonDetail({ personId }: { personId: string }) {
                 </p>
               ) : (
                 <ul className="mt-6 grid list-none gap-4 p-0">
-                  {gifts.map((gift, index) => (
+                  {gifts.map((gift, index) => {
+                    const hasBuy = Boolean(gift.buyUrl);
+                    return (
                     <li
                       key={gift.id}
-                      className="result-card fade p-5"
+                      className={
+                        hasBuy
+                          ? "result-card fade p-5"
+                          : "result-card result-card--idea fade p-5"
+                      }
                       style={{ animationDelay: `${0.05 * index}s` }}
                     >
                       <div className="flex gap-3.5">
                         <GiftThumb imageUrl={gift.imageUrl} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-3">
-                            <h3 className="font-[family-name:var(--font-fraunces)] text-xl text-foam">
+                            <h3
+                              className={
+                                hasBuy
+                                  ? "font-[family-name:var(--font-fraunces)] text-xl text-foam"
+                                  : "font-[family-name:var(--font-fraunces)] text-[1.35rem] leading-snug text-foam"
+                              }
+                            >
                               {gift.title}
                             </h3>
                             {gift.priceApprox != null ? (
@@ -276,14 +288,25 @@ export function PersonDetail({ personId }: { personId: string }) {
                             ) : null}
                           </div>
                           {gift.notes ? (
-                            <p className="mt-2 text-sm leading-relaxed text-text-muted">
+                            <p
+                              className={
+                                hasBuy
+                                  ? "mt-2 text-sm leading-relaxed text-text-muted"
+                                  : "mt-3 text-[1.02rem] leading-relaxed text-foam/90"
+                              }
+                            >
                               {gift.notes}
                             </p>
                           ) : null}
+                          {!hasBuy ? (
+                            <p className="idea-lookup-hint mt-3 text-sm text-mist">
+                              Look up this idea — search the brand and product details above.
+                            </p>
+                          ) : null}
                           <div className="mt-4 flex flex-wrap gap-2">
-                            {gift.buyUrl ? (
+                            {hasBuy ? (
                               <a
-                                href={gift.buyUrl}
+                                href={gift.buyUrl as string}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="buy-link inline-flex h-10 items-center rounded-xl px-4 text-sm"
@@ -307,7 +330,8 @@ export function PersonDetail({ personId }: { personId: string }) {
                         </div>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </section>

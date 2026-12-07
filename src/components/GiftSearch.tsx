@@ -612,10 +612,16 @@ export function GiftSearch() {
                 )}
 
                 <ul className="mt-8 grid list-none gap-4 p-0 sm:grid-cols-2">
-                  {pageIdeas.map((idea, index) => (
+                  {pageIdeas.map((idea, index) => {
+                    const hasBuy = Boolean(idea.url && idea.storeName);
+                    return (
                     <li
                       key={`${idea.id}-${pageStart + index}`}
-                      className="result-card fade p-5 sm:p-6"
+                      className={
+                        hasBuy
+                          ? "result-card fade p-5 sm:p-6"
+                          : "result-card result-card--idea fade p-5 sm:p-6"
+                      }
                       style={{ animationDelay: `${0.08 * index}s` }}
                     >
                       <div className="flex gap-3.5 sm:gap-4">
@@ -629,16 +635,33 @@ export function GiftSearch() {
                               ~{formatPrice(idea.priceApprox)}
                             </p>
                           </div>
-                          <h3 className="mt-2 font-[family-name:var(--font-fraunces)] text-xl leading-snug text-foam sm:text-2xl">
+                          <h3
+                            className={
+                              hasBuy
+                                ? "mt-2 font-[family-name:var(--font-fraunces)] text-xl leading-snug text-foam sm:text-2xl"
+                                : "mt-2 font-[family-name:var(--font-fraunces)] text-[1.35rem] leading-snug text-foam sm:text-[1.65rem]"
+                            }
+                          >
                             {idea.name}
                           </h3>
-                          <p className="mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]">
+                          <p
+                            className={
+                              hasBuy
+                                ? "mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]"
+                                : "mt-3 text-[1.02rem] leading-relaxed text-foam/90 sm:text-[1.05rem]"
+                            }
+                          >
                             {idea.whyItFits}
                           </p>
+                          {!hasBuy ? (
+                            <p className="idea-lookup-hint mt-3 text-sm text-mist">
+                              Look up this idea — search the brand and product details above.
+                            </p>
+                          ) : null}
                           <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                            {idea.url && idea.storeName ? (
+                            {hasBuy ? (
                               <a
-                                href={idea.url}
+                                href={idea.url as string}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="buy-link inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
@@ -668,7 +691,8 @@ export function GiftSearch() {
                         </div>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
 
                 {totalIdeas > 0 ? (
