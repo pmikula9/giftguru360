@@ -22,6 +22,7 @@ export type AiIdeaInput = {
  * Keep the model’s product name/why copy. Attach Buy only when the model
  * supplied a URL that sanitizes as a real product-detail page — never
  * fuzzy-match or backfill from the sample catalog, and never invent search URLs.
+ * imageUrl is optional (sanitized or null); missing photos never drop an idea.
  */
 export function mapIdeasWithReliableBuyLinks(
   ideas: AiIdeaInput[],

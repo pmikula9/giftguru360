@@ -20,52 +20,23 @@ function formatPrice(value: number): string {
   }).format(value);
 }
 
-function ProductThumb({
-  name,
-  imageUrl,
-}: {
-  name: string;
-  imageUrl: string | null;
-}) {
+function ProductThumb({ imageUrl }: { imageUrl: string | null }) {
   const [failed, setFailed] = useState(false);
-  const showImage = Boolean(imageUrl) && !failed;
+  // Photos are nice-to-have: missing or broken URLs → no thumb, text-only card.
+  if (!imageUrl || failed) return null;
 
   return (
-    <div className="product-thumb" aria-hidden={showImage ? undefined : true}>
-      {showImage ? (
-        <img
-          src={imageUrl as string}
-          alt=""
-          width={72}
-          height={72}
-          loading="lazy"
-          decoding="async"
-          className="product-thumb__img"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <span className="product-thumb__placeholder" title={`${name} photo unavailable`}>
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" aria-hidden="true">
-            <rect
-              x="3"
-              y="5"
-              width="18"
-              height="14"
-              rx="2.5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-            />
-            <circle cx="9" cy="10" r="1.6" fill="currentColor" opacity="0.7" />
-            <path
-              d="M5.5 17l4.2-4.2a1.2 1.2 0 011.7 0L14 16l1.3-1.3a1.2 1.2 0 011.7 0L18.5 17"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </span>
-      )}
+    <div className="product-thumb">
+      <img
+        src={imageUrl}
+        alt=""
+        width={72}
+        height={72}
+        loading="lazy"
+        decoding="async"
+        className="product-thumb__img"
+        onError={() => setFailed(true)}
+      />
     </div>
   );
 }
@@ -498,7 +469,7 @@ export function GiftSearch() {
                       style={{ animationDelay: `${0.08 * index}s` }}
                     >
                       <div className="flex gap-3.5 sm:gap-4">
-                        <ProductThumb name={idea.name} imageUrl={idea.imageUrl} />
+                        <ProductThumb imageUrl={idea.imageUrl} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-3">
                             <p className="text-xs tracking-[0.14em] text-sage uppercase">

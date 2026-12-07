@@ -14,7 +14,7 @@ export type GiftIdea = {
   url?: string;
   /** Display name for the store (e.g. Nordstrom, Amazon). */
   storeName?: string;
-  /** HTTPS product photo URL when available. */
+  /** Optional HTTPS product photo when available — never required to show an idea. */
   imageUrl?: string;
 };
 
@@ -39,7 +39,10 @@ export type GiftResultIdea = {
   url: string | null;
   /** Store label when a product URL is present. */
   storeName: string | null;
-  /** Sanitized HTTPS product photo, or null when missing/invalid. */
+  /**
+   * Sanitized HTTPS product photo, or null when missing/invalid.
+   * Nice-to-have only — UI shows a text-only card when null; never drops the idea.
+   */
   imageUrl: string | null;
   /**
    * Optional taste/angle this idea primarily serves (from Grok or inferred).
