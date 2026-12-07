@@ -216,7 +216,7 @@ export function matchSampleCatalog(parsed: ParsedGiftQuery): GiftSearchResult {
     ideas: applyDiversityRanking(ranked, parsed, brief),
     parsed,
     provider: "sample",
-    note: "Sample catalog match — add an AI API key later for richer ideas.",
+    note: "Starter gift list (opt-in fallback) — same small set for everyone, not AI-tailored to this person.",
   };
 }
 

@@ -51,14 +51,17 @@ import { verifyFirstPageProducts } from "./verify-products";
  * Pluggable gift search.
  *
  * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. The AI invents unique gift
- * ideas from the shopper’s inputs — no fixed catalog allowlist. Sample catalog
- * is only a fallback when AI is missing or fails. Ideas always stay in results
- * even when Buy/PDP or image is missing; Buy hides only when there is no
- * validated PDP (never search URLs); photos are nice-to-have and never required
- * to keep a card. “Find similar” seeds from the idea’s title / whyItFits /
- * category / price band — a product page or image is not required — skips
- * clarification, and excludes the seed by title/id/product. Both paths can
- * return clarifying questions when the request is too generic.
+ * ideas from the shopper’s inputs — no fixed catalog allowlist. The starter
+ * catalog is NEVER the silent primary path: when AI is missing or fails we
+ * return status "unavailable" so the UI can surface the failure. Sample
+ * ranking is opt-in only (`allowSampleFallback`) after the shopper chooses it.
+ * Ideas always stay in AI results even when Buy/PDP or image is missing; Buy
+ * hides only when there is no validated PDP (never search URLs); photos are
+ * nice-to-have and never required to keep a card. “Find similar” seeds from
+ * the idea’s title / whyItFits / category / price band — a product page or
+ * image is not required — skips clarification, and excludes the seed by
+ * title/id/product. Both paths can return clarifying questions when the
+ * request is too generic.
  *
  * Hybrid invent→verify (first page): after invent + shape, look up exact PDPs
  * for the first ~8 ideas (shopping API when keyed, else Grok web_search).
@@ -69,6 +72,49 @@ import { verifyFirstPageProducts } from "./verify-products";
  * requests stay on the single-call path. Find similar stays single-seed.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
  */
+
+/**
+ * Safety bound so a hung Grok socket becomes an honest failure instead of an
+ * endless hang. Rich invent with thinking tokens can take several minutes.
+ */
+const GROK_CHAT_TIMEOUT_MS = 360_000;
+
+type AiUnavailableReason = NonNullable<GiftSearchResult["unavailableReason"]>;
+
+type AiAttempt =
+  | { type: "ok"; result: GiftSearchResult }
+  | { type: "fail"; reason: AiUnavailableReason };
+
+function unavailableNote(reason: AiUnavailableReason): string {
+  switch (reason) {
+    case "missing_key":
+      return "Personalized AI gift ideas aren’t connected right now. Retry in a moment, or optionally browse the small starter list (same for everyone — not tailored).";
+    case "ai_timeout":
+      return "Gift ideas took too long to invent. Retry for personalized picks — we won’t recycle the same starter catalog by default.";
+    case "ai_empty":
+      return "The AI helper didn’t return usable gift ideas. Retry for a fresh personalized list — we won’t fall back to the same starter catalog automatically.";
+    case "ai_error":
+    default:
+      return "Personalized AI gift ideas aren’t available right now. Retry in a moment — we won’t show the same starter catalog as if it were your search.";
+  }
+}
+
+function aiUnavailableResult(
+  query: string,
+  reason: AiUnavailableReason,
+  extras?: Partial<GiftSearchResult>,
+): GiftSearchResult {
+  return {
+    status: "unavailable",
+    ideas: [],
+    parsed: parseGiftQuery(query),
+    provider: "ai",
+    moreAvailable: false,
+    unavailableReason: reason,
+    note: unavailableNote(reason),
+    ...extras,
+  };
+}
 
 async function withFirstPageVerify(
   result: GiftSearchResult,
@@ -229,7 +275,7 @@ const DIVERSITY_CONTRACT = [
 /** Ask the model to deliberate about fit before listing products. */
 const DEEPER_THINKING_RULES = [
   "DEEPER THINKING:",
-  "Before listing products, reason carefully about the person described: lifestyle cues, occasion context, budget band, how their tastes combine (and where they might conflict), and what would feel considered rather than obvious.",
+  "Before listing products, briefly reason (a short private sketch — not a long essay) about lifestyle cues, occasion, budget, and how tastes combine.",
   "Avoid luxury tropes and padding that ignore the brief (generic cashmere wraps, generic perfume, vague \"European\" fillers, interchangeable gift baskets).",
   "Each idea must name a specific product type, brand, and material or finish tied to the brief — not a vague category placeholder.",
   "Prefer gifts that show you thought about how this person actually lives and celebrates, not keyword-matched shelf fillers.",
@@ -306,6 +352,7 @@ async function callGrokChat(
         { role: "user", content: user },
       ],
     }),
+    signal: AbortSignal.timeout(GROK_CHAT_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -320,6 +367,12 @@ async function callGrokChat(
   if (!content) return null;
 
   return JSON.parse(content) as AiPayload;
+}
+
+function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = "name" in error ? String(error.name) : "";
+  return name === "TimeoutError" || name === "AbortError";
 }
 
 function buildPrimarySystemPrompt(forceResults: boolean): string {
@@ -562,9 +615,9 @@ async function searchMultiAngleWithAi(
 async function expandWithAi(
   query: string,
   options: GiftSearchOptions,
-): Promise<GiftSearchResult | null> {
+): Promise<AiAttempt> {
   const apiKey = process.env.GIFTGURU_AI_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) return { type: "fail", reason: "missing_key" };
 
   const parsed = parseGiftQuery(query);
   const brief = buildPersonalizationBrief(parsed);
@@ -575,7 +628,7 @@ async function expandWithAi(
 
   try {
     // One continuation call (not a full multi-angle fan-out) to keep latency/cost bounded.
-    const config = resolveGrokConfig(apiKey, similarTo ? 0.7 : 0.78, 5500);
+    const config = resolveGrokConfig(apiKey, similarTo ? 0.7 : 0.78, 4000);
     const system = similarTo
       ? [
           buildSimilarSystemPrompt(similarTo),
@@ -597,7 +650,7 @@ async function expandWithAi(
         similarTo,
       ),
     );
-    if (!json) return null;
+    if (!json) return { type: "fail", reason: "ai_empty" };
 
     let mapped = mapIdeas(ideasFromPayload(json), batchSize + 4);
     if (similarTo) {
@@ -616,35 +669,41 @@ async function expandWithAi(
       : null;
 
     return {
-      status: "results",
-      ideas,
-      parsed,
-      provider: "ai",
-      expanded: true,
-      moreAvailable: ideas.length > 0,
-      similarTo: similarTo
-        ? { id: similarTo.id, name: similarTo.name }
-        : undefined,
-      note: similarTo
-        ? ideas.length
-          ? `More similar ${lane} picks to “${similarTo.name}”.`
-          : `Couldn’t find more unique ${lane} picks right now.`
-        : ideas.length
-          ? "More ideas for this search."
-          : "Couldn’t find more unique ideas right now — try again in a moment.",
+      type: "ok",
+      result: {
+        status: "results",
+        ideas,
+        parsed,
+        provider: "ai",
+        expanded: true,
+        moreAvailable: ideas.length > 0,
+        similarTo: similarTo
+          ? { id: similarTo.id, name: similarTo.name }
+          : undefined,
+        note: similarTo
+          ? ideas.length
+            ? `More similar ${lane} picks to “${similarTo.name}”.`
+            : `Couldn’t find more unique ${lane} picks right now.`
+          : ideas.length
+            ? "More ideas for this search."
+            : "Couldn’t find more unique ideas right now — try again in a moment.",
+      },
     };
   } catch (error) {
     console.error("AI gift expand error", error);
-    return null;
+    return {
+      type: "fail",
+      reason: isAbortError(error) ? "ai_timeout" : "ai_error",
+    };
   }
 }
 
 async function searchWithAi(
   query: string,
   options?: GiftSearchOptions,
-): Promise<GiftSearchResult | null> {
+): Promise<AiAttempt> {
   const apiKey = process.env.GIFTGURU_AI_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) return { type: "fail", reason: "missing_key" };
 
   if (options?.expand === true) {
     return expandWithAi(query, options);
@@ -659,7 +718,7 @@ async function searchWithAi(
 
   try {
     if (similarTo) {
-      const config = resolveGrokConfig(apiKey, 0.65, 8000);
+      const config = resolveGrokConfig(apiKey, 0.65, 4500);
       const json = await callGrokChat(
         config,
         buildSimilarSystemPrompt(similarTo),
@@ -675,9 +734,9 @@ async function searchWithAi(
           { forSimilar: true },
         ),
       );
-      if (!json) return null;
+      if (!json) return { type: "fail", reason: "ai_empty" };
       const rawIdeas = ideasFromPayload(json);
-      if (!rawIdeas.length) return null;
+      if (!rawIdeas.length) return { type: "fail", reason: "ai_empty" };
       const ideas = shapeIdeasForQuery(
         filterToSameGenre(
           filterOutSeedMatches(mapIdeas(rawIdeas), similarTo),
@@ -686,19 +745,22 @@ async function searchWithAi(
         parsed,
         shapeOpts,
       );
-      if (!ideas.length) return null;
+      if (!ideas.length) return { type: "fail", reason: "ai_empty" };
       const lane =
         resolveGenreSignature(similarTo).productType ||
         similarTo.category ||
         "nearby";
       return {
-        status: "results",
-        ideas,
-        parsed,
-        provider: "ai",
-        similarTo: { id: similarTo.id, name: similarTo.name },
-        note: `Similar ${lane} picks to “${similarTo.name}”.`,
-        moreAvailable: true,
+        type: "ok",
+        result: {
+          status: "results",
+          ideas,
+          parsed,
+          provider: "ai",
+          similarTo: { id: similarTo.id, name: similarTo.name },
+          note: `Similar ${lane} picks to “${similarTo.name}”.`,
+          moreAvailable: true,
+        },
       };
     }
 
@@ -708,7 +770,7 @@ async function searchWithAi(
       (forceResults || isQuerySpecificEnough(parsed));
 
     if (useMultiAngle) {
-      const config = resolveGrokConfig(apiKey, 0.7, 4500);
+      const config = resolveGrokConfig(apiKey, 0.7, 2800);
       const merged = await searchMultiAngleWithAi(
         config,
         query,
@@ -720,25 +782,28 @@ async function searchWithAi(
       if (merged.length > 0) {
         const ideas = shapeIdeasForQuery(mapIdeas(merged), parsed, shapeOpts);
         if (ideas.length) {
-          return withFirstPageVerify({
-            status: "results",
-            ideas,
-            parsed,
-            provider: "ai",
-            moreAvailable: true,
-          });
+          return {
+            type: "ok",
+            result: await withFirstPageVerify({
+              status: "results",
+              ideas,
+              parsed,
+              provider: "ai",
+              moreAvailable: true,
+            }),
+          };
         }
       }
       // If every angle call failed or mapped empty, fall through to single-pass.
     }
 
-    const config = resolveGrokConfig(apiKey, 0.72, 8000);
+    const config = resolveGrokConfig(apiKey, 0.72, 5000);
     const json = await callGrokChat(
       config,
       buildPrimarySystemPrompt(forceResults),
       buildPrimaryUserPrompt(query, parsed, brief, forceResults, tasteMemory),
     );
-    if (!json) return null;
+    if (!json) return { type: "fail", reason: "ai_empty" };
 
     const questions = normalizeQuestions(json.clarifyingQuestions);
     const wantsClarify =
@@ -750,34 +815,56 @@ async function searchWithAi(
       const prompts =
         questions.length >= 2 ? questions : buildClarifyingQuestions(parsed);
       return {
-        status: "needs_clarification",
-        ideas: [],
-        parsed,
-        provider: "ai",
-        clarifyingQuestions: prompts.slice(0, 4),
-        note: clarificationNote(parsed),
+        type: "ok",
+        result: {
+          status: "needs_clarification",
+          ideas: [],
+          parsed,
+          provider: "ai",
+          clarifyingQuestions: prompts.slice(0, 4),
+          note: clarificationNote(parsed),
+        },
       };
     }
 
     const rawIdeas = ideasFromPayload(json);
     if (!rawIdeas.length) {
-      // AI returned neither usable ideas nor questions — fall through to sample.
-      return null;
+      // AI returned neither usable ideas nor questions — honest failure.
+      return { type: "fail", reason: "ai_empty" };
     }
 
     const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed, shapeOpts);
 
-    return withFirstPageVerify({
-      status: "results",
-      ideas,
-      parsed,
-      provider: "ai",
-      moreAvailable: true,
-    });
+    return {
+      type: "ok",
+      result: await withFirstPageVerify({
+        status: "results",
+        ideas,
+        parsed,
+        provider: "ai",
+        moreAvailable: true,
+      }),
+    };
   } catch (error) {
     console.error("AI gift search error", error);
-    return null;
+    return {
+      type: "fail",
+      reason: isAbortError(error) ? "ai_timeout" : "ai_error",
+    };
   }
+}
+
+async function resolveAiOrSample(
+  query: string,
+  options?: GiftSearchOptions,
+  extras?: Partial<GiftSearchResult>,
+): Promise<GiftSearchResult> {
+  const attempt = await searchWithAi(query, options);
+  if (attempt.type === "ok") return attempt.result;
+  if (options?.allowSampleFallback === true) {
+    return await searchSample(query, options);
+  }
+  return aiUnavailableResult(query, attempt.reason, extras);
 }
 
 async function searchSample(
@@ -868,19 +955,20 @@ export const giftProvider: GiftSearchProvider = {
     const expanding = options?.expand === true;
 
     if (similarTo) {
-      // Similar search always returns ideas (never clarifying prompts).
+      // Similar search always returns ideas or an honest AI failure
+      // (never clarifying prompts; never silent starter-catalog primary).
       const contextQuery = trimmed || similarTo.name;
-      const ai = await searchWithAi(contextQuery, {
-        ...options,
-        similarTo,
-        forceResults: true,
-      });
-      if (ai) return ai;
-      return await searchSample(contextQuery, {
-        ...options,
-        similarTo,
-        forceResults: true,
-      });
+      return await resolveAiOrSample(
+        contextQuery,
+        {
+          ...options,
+          similarTo,
+          forceResults: true,
+        },
+        {
+          similarTo: { id: similarTo.id, name: similarTo.name },
+        },
+      );
     }
 
     if (!trimmed) {
@@ -889,7 +977,7 @@ export const giftProvider: GiftSearchProvider = {
           status: "results",
           ideas: [],
           parsed: { raw: "", likes: [] },
-          provider: "sample",
+          provider: "ai",
           expanded: true,
           moreAvailable: false,
           note: "Enter a gift request to get ideas.",
@@ -899,7 +987,7 @@ export const giftProvider: GiftSearchProvider = {
         status: "needs_clarification",
         ideas: [],
         parsed: { raw: "", likes: [] },
-        provider: "sample",
+        provider: "ai",
         clarifyingQuestions: buildClarifyingQuestions({ raw: "", likes: [] }),
         note: "Enter a gift request to get ideas.",
       };
@@ -920,7 +1008,7 @@ export const giftProvider: GiftSearchProvider = {
           status: "needs_clarification",
           ideas: [],
           parsed: parsedEarly,
-          provider: process.env.GIFTGURU_AI_API_KEY ? "ai" : "sample",
+          provider: "ai",
           clarifyingQuestions: [...ambiguous, ...extras].slice(0, 4),
           note: clarificationNote(parsedEarly),
         };
@@ -932,9 +1020,6 @@ export const giftProvider: GiftSearchProvider = {
       ? { ...options, forceResults: true, expand: true }
       : options;
 
-    const ai = await searchWithAi(trimmed, searchOptions);
-    if (ai) return ai;
-
-    return await searchSample(trimmed, searchOptions);
+    return await resolveAiOrSample(trimmed, searchOptions);
   },
 };
