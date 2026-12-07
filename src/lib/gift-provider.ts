@@ -37,11 +37,12 @@ import type {
  * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. The AI invents unique gift
  * ideas from the shopper’s inputs — no fixed catalog allowlist. Sample catalog
  * is only a fallback when AI is missing or fails. Ideas always stay in results
- * even when Buy/PDP is missing; Buy hides only when there is no validated PDP
- * (never search URLs). “Find similar” seeds from the idea’s title / whyItFits /
- * category / price band — a product page is not required — skips clarification,
- * and excludes the seed by title/id/product. Both paths can return clarifying
- * questions when the request is too generic.
+ * even when Buy/PDP or image is missing; Buy hides only when there is no
+ * validated PDP (never search URLs); photos are nice-to-have and never required
+ * to keep a card. “Find similar” seeds from the idea’s title / whyItFits /
+ * category / price band — a product page or image is not required — skips
+ * clarification, and excludes the seed by title/id/product. Both paths can
+ * return clarifying questions when the request is too generic.
  *
  * Rich multi-taste requests use Option C: one focused Grok pass per angle
  * (parallel), then merge + existing diversity ranking. Thin / single-angle
@@ -84,6 +85,13 @@ const BUY_LINK_RULES = [
   "Do not map ideas onto a fixed catalog or reuse the same small set of SKUs across different shoppers.",
 ].join(" ");
 
+const IMAGE_RULES = [
+  "Photos are optional and secondary to the idea itself (title, whyItFits, price).",
+  "Only include imageUrl when you know a real HTTPS product photo URL for that exact item.",
+  "If unsure, omit imageUrl — the UI shows a clean text-only card. Never invent image URLs.",
+  "Never drop, skip, demote, or withhold an idea because a photo is missing or weak — always keep the idea.",
+].join(" ");
+
 const UNIQUENESS_RULES = [
   "Invent concrete, specific gift ideas from the shopper’s inputs only — there is no product catalog to pick from.",
   "Each search must feel unique: vary brands, materials, price bands, and product types based on THIS request’s details.",
@@ -120,7 +128,7 @@ const DEEPER_THINKING_RULES = [
 ].join(" ");
 
 const IDEA_JSON_FIELDS =
-  '{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"primaryAngle":"taste-or-angle","imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}';
+  '{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"primaryAngle":"taste-or-angle","imageUrl":"https://optional-photo-or-omit","url":"https://optional-pdp","storeName":"Optional Store"}';
 
 function formatAnglesForPrompt(
   parsed: ParsedGiftQuery,
@@ -221,6 +229,7 @@ function buildPrimarySystemPrompt(forceResults: boolean): string {
     PERSONALIZATION_RULES,
     DIVERSITY_CONTRACT,
     BUY_LINK_RULES,
+    IMAGE_RULES,
   ].join("\n");
 }
 
@@ -241,6 +250,7 @@ function buildSimilarSystemPrompt(similarTo: SimilarGiftSeed): string {
     UNIQUENESS_RULES,
     PERSONALIZATION_RULES,
     BUY_LINK_RULES,
+    IMAGE_RULES,
   ].join("\n");
 }
 
@@ -256,6 +266,7 @@ function buildAngleSystemPrompt(angle: string, ideaCount: number): string {
     UNIQUENESS_RULES,
     PERSONALIZATION_RULES,
     BUY_LINK_RULES,
+    IMAGE_RULES,
   ].join("\n");
 }
 
