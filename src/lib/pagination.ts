@@ -6,3 +6,13 @@ export const PAGE_SIZE = 10;
  * (enough for several PAGE_SIZE pages of browsing).
  */
 export const RESULT_POOL_SIZE = 30;
+
+/**
+ * How many extra ideas to generate when the shopper hits Next / Load more
+ * at the end of the current pool. Bounded on purpose (cost / latency) —
+ * not an unbounded flood in one click.
+ */
+export const EXPAND_BATCH_SIZE = 20;
+
+/** Cap exclude / feedback title lists sent with an expand request. */
+export const MAX_EXCLUDE_TITLES = 80;

@@ -1,4 +1,8 @@
 import { jsonPrivate, requirePerson } from "@/lib/auth";
+import {
+  sanitizeExcludeIdeas,
+  sanitizeTitleList,
+} from "@/lib/expand-ideas";
 import { allowGiftSearch } from "@/lib/gift-rate-limit";
 import { giftProvider } from "@/lib/gift-provider";
 import type { SimilarGiftSeed } from "@/lib/types";
@@ -38,10 +42,18 @@ export async function POST(request: Request) {
       query?: unknown;
       forceResults?: unknown;
       similarTo?: unknown;
+      expand?: unknown;
+      excludeIdeas?: unknown;
+      dislikedTitles?: unknown;
+      likedTitles?: unknown;
     };
     const query = typeof body.query === "string" ? body.query : "";
     const forceResults = body.forceResults === true;
+    const expand = body.expand === true;
     const similarTo = parseSimilarTo(body.similarTo);
+    const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
+    const dislikedTitles = expand ? sanitizeTitleList(body.dislikedTitles) : [];
+    const likedTitles = expand ? sanitizeTitleList(body.likedTitles) : [];
 
     if (!similarTo && !query.trim()) {
       return jsonPrivate(
@@ -57,7 +69,14 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await giftProvider.search(query, { forceResults, similarTo });
+    const result = await giftProvider.search(query, {
+      forceResults: forceResults || expand,
+      similarTo,
+      expand,
+      excludeIdeas,
+      dislikedTitles,
+      likedTitles,
+    });
     return jsonPrivate(result);
   } catch {
     return jsonPrivate(
