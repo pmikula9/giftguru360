@@ -109,6 +109,64 @@ export function anglesFromQuery(
   return out;
 }
 
+/** Minimum distinct tastes before Option C multi-pass generation is worth it. */
+export const MIN_ANGLES_FOR_MULTI_PASS = 2;
+
+/** Cap parallel Grok calls so rich queries stay bounded on latency/cost. */
+export const MAX_MULTI_PASS_ANGLES = 4;
+
+/**
+ * Compact angle list for multi-pass generation (Option C).
+ * Prefers longer freeform phrases (e.g. "European fashion") over fragmented
+ * tokens ("european", "fashion"). Returns [] when there aren't enough distinct
+ * angles — callers should keep the single-call path.
+ */
+export function selectMultiPassAngles(
+  parsed: ParsedGiftQuery,
+  brief?: AngleBrief,
+  maxAngles: number = MAX_MULTI_PASS_ANGLES,
+): string[] {
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  // Freeform phrases first — they tend to be richer than keyword likes.
+  for (const raw of [
+    ...(brief?.freeformHints || []),
+    ...(brief?.likes || []),
+    ...parsed.likes,
+  ]) {
+    const label = raw.trim();
+    if (!label || label.length > 48) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(label);
+  }
+
+  // Longest first so multi-word tastes win over their component tokens.
+  candidates.sort((a, b) => b.length - a.length || a.localeCompare(b));
+
+  const selected: string[] = [];
+  for (const label of candidates) {
+    if (selected.length >= maxAngles) break;
+    const key = label.toLowerCase();
+    const tokens = key.split(/\s+/).filter(Boolean);
+    const covered = selected.some((existing) => {
+      const sk = existing.toLowerCase();
+      if (sk === key) return true;
+      if (sk.includes(key)) return true;
+      // Single-token already covered by a longer selected phrase.
+      if (tokens.length === 1 && sk.split(/\s+/).includes(tokens[0])) return true;
+      return false;
+    });
+    if (covered) continue;
+    selected.push(label);
+  }
+
+  return selected.length >= MIN_ANGLES_FOR_MULTI_PASS
+    ? selected.slice(0, maxAngles)
+    : [];
+}
+
 /** First meaningful token(s) of a product name as a soft brand key. */
 export function extractBrandKey(name: string): string {
   const tokens = name

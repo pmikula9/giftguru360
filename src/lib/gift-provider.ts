@@ -1,4 +1,7 @@
-import { anglesFromQuery } from "./diversity";
+import {
+  anglesFromQuery,
+  selectMultiPassAngles,
+} from "./diversity";
 import { mapIdeasWithReliableBuyLinks, type AiIdeaInput } from "./enrich-buy-links";
 import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
 import { RESULT_POOL_SIZE } from "./pagination";
@@ -39,6 +42,10 @@ import type {
  * category / price band — a product page is not required — skips clarification,
  * and excludes the seed by title/id/product. Both paths can return clarifying
  * questions when the request is too generic.
+ *
+ * Rich multi-taste requests use Option C: one focused Grok pass per angle
+ * (parallel), then merge + existing diversity ranking. Thin / single-angle
+ * requests stay on the single-call path. Find similar stays single-seed.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
  */
 
@@ -46,6 +53,14 @@ type AiPayload = {
   status?: string;
   clarifyingQuestions?: unknown;
   ideas?: AiIdeaInput[];
+};
+
+type GrokChatConfig = {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  maxTokens: number;
 };
 
 function normalizeQuestions(raw: unknown): string[] {
@@ -95,6 +110,15 @@ const DIVERSITY_CONTRACT = [
   'Add field "primaryAngle" on each idea: a short label copied from the shopper\'s tastes or a clear adjacent fit.',
 ].join(" ");
 
+/** Ask the model to deliberate about fit before listing products. */
+const DEEPER_THINKING_RULES = [
+  "DEEPER THINKING:",
+  "Before listing products, reason carefully about the person described: lifestyle cues, occasion context, budget band, how their tastes combine (and where they might conflict), and what would feel considered rather than obvious.",
+  "Avoid luxury tropes and padding that ignore the brief (generic cashmere wraps, generic perfume, vague \"European\" fillers, interchangeable gift baskets).",
+  "Each idea must name a specific product type, brand, and material or finish tied to the brief — not a vague category placeholder.",
+  "Prefer gifts that show you thought about how this person actually lives and celebrates, not keyword-matched shelf fillers.",
+].join(" ");
+
 const IDEA_JSON_FIELDS =
   '{"id":"slug","name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"primaryAngle":"taste-or-angle","imageUrl":"https://...","url":"https://optional-pdp","storeName":"Optional Store"}';
 
@@ -132,6 +156,201 @@ function normalizeSeed(raw: SimilarGiftSeed | undefined): SimilarGiftSeed | null
   };
 }
 
+function resolveGrokConfig(
+  apiKey: string,
+  temperature: number,
+  maxTokens: number,
+): GrokChatConfig {
+  const baseUrl = (process.env.GIFTGURU_AI_BASE_URL || "https://api.x.ai/v1").replace(
+    /\/$/,
+    "",
+  );
+  const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
+  return { apiKey, baseUrl, model, temperature, maxTokens };
+}
+
+async function callGrokChat(
+  config: GrokChatConfig,
+  system: string,
+  user: string,
+): Promise<AiPayload | null> {
+  const response = await fetch(`${config.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: config.model,
+      temperature: config.temperature,
+      max_tokens: config.maxTokens,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    console.error("AI gift search failed", response.status);
+    return null;
+  }
+
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data.choices?.[0]?.message?.content;
+  if (!content) return null;
+
+  return JSON.parse(content) as AiPayload;
+}
+
+function buildPrimarySystemPrompt(forceResults: boolean): string {
+  return [
+    "You invent personalized gift ideas for a real person described in the request. Specific beats generic — use every useful detail the shopper typed.",
+    `Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[${IDEA_JSON_FIELDS}]}`,
+    forceResults
+      ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer gifts that still respect any details present; keep whyItFits honest about limited info and never invent fake tastes. Leave clarifyingQuestions empty.`
+      : [
+          'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
+          `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete gift ideas with approximate USD prices tightly tailored to that person. Cover a range of categories and price points only among ideas that still honor the brief; avoid near-duplicates and one-size-fits-all fillers.`,
+        ].join(" "),
+    DEEPER_THINKING_RULES,
+    UNIQUENESS_RULES,
+    PERSONALIZATION_RULES,
+    DIVERSITY_CONTRACT,
+    BUY_LINK_RULES,
+  ].join("\n");
+}
+
+function buildSimilarSystemPrompt(similarTo: SimilarGiftSeed): string {
+  return [
+    "You find gift alternatives that are closely related to a selected idea.",
+    `Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[${IDEA_JSON_FIELDS}]}`,
+    `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
+    "SEEDING RULE: invent alternatives from the seed's title, whyItFits, category/genre, and price band. A Buy URL, image, or catalog id is NOT required — when those are missing, still return a full similar list from the idea text alone.",
+    `HARD GENRE CONSTRAINT: every idea MUST stay in the same product genre/category as the seed (${similarTo.category || resolveGenreSignature(similarTo).category || "infer from seed name and whyItFits"}). Example: a skincare seed → only skincare/beauty-care products; never fashion, gadgets, jewelry, home decor, or other unrelated aisles.`,
+    "If the seed is a specific product type (skincare, perfume, headphones, watch, coffee, wine, golf), keep that type — do not substitute a different type inside a broad aisle (perfume is not a stand-in for skincare).",
+    "Within that genre, vary brand/material/finish/price band. Prefer neighboring options in the SAME lane over anything outside it.",
+    "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
+    "Do not return near-duplicates within the similar list: same brand + same product type, or titles that only differ by color/size/adjective.",
+    "For each idea, whyItFits should briefly say how it relates to the seed (same genre) AND echo concrete details from the original shopper request when provided (person, occasion, tastes, budget).",
+    "Set each idea's category to the seed's category (or the same genre label). Set primaryAngle to the seed's lane or a matching taste from the original request when useful.",
+    DEEPER_THINKING_RULES,
+    UNIQUENESS_RULES,
+    PERSONALIZATION_RULES,
+    BUY_LINK_RULES,
+  ].join("\n");
+}
+
+function buildAngleSystemPrompt(angle: string, ideaCount: number): string {
+  return [
+    `You invent personalized gift ideas focused on ONE taste angle for a real person. Your focus angle is "${angle}".`,
+    `Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[${IDEA_JSON_FIELDS}]}`,
+    `Always set status to "results" and leave clarifyingQuestions empty. Return about ${ideaCount} concrete gift ideas for this focus angle (not a full 30-item dump).`,
+    `Every idea's primaryAngle must be "${angle}" or a clearly labeled adjacent fit under that angle.`,
+    "Still respect the full person brief (recipient, occasion, budget, other tastes, avoidances) — do not ignore the rest of who they are while focusing this angle.",
+    "Vary product types within this angle (wrap ≠ sweater ≠ scarf); ban near-duplicates of brand + type or title-only tweaks.",
+    DEEPER_THINKING_RULES,
+    UNIQUENESS_RULES,
+    PERSONALIZATION_RULES,
+    BUY_LINK_RULES,
+  ].join("\n");
+}
+
+function buildPrimaryUserPrompt(
+  query: string,
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+  forceResults: boolean,
+): string {
+  return `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\n${formatBriefForPrompt(
+    brief,
+  )}\n${formatAnglesForPrompt(parsed, brief)}\nLocal specificity hint: ${
+    isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
+  }\nforceResults: ${forceResults}`;
+}
+
+function buildAngleUserPrompt(
+  query: string,
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+  angle: string,
+  allAngles: string[],
+  ideaCount: number,
+): string {
+  return [
+    `Gift request: ${query}`,
+    `Parsed hints: ${JSON.stringify(parsed)}`,
+    formatBriefForPrompt(brief),
+    `FOCUS ANGLE for this pass: ${angle}`,
+    `Other angles being covered in parallel (do not try to cover them here — stay on "${angle}"): ${JSON.stringify(
+      allAngles.filter((a) => a.toLowerCase() !== angle.toLowerCase()),
+    )}`,
+    `Return about ${ideaCount} ideas. Set primaryAngle to "${angle}" (or a clear adjacent label under it).`,
+    "Think first about how this angle shows up in their life alongside their other tastes, lifestyle, occasion, and budget — then invent concrete products (brand + type + material/finish).",
+    "Avoid luxury tropes and padding; every idea should feel considered for THIS person.",
+  ].join("\n");
+}
+
+function ideasFromPayload(payload: AiPayload | null): AiIdeaInput[] {
+  if (!payload || !Array.isArray(payload.ideas)) return [];
+  return payload.ideas.filter(
+    (idea) => idea && typeof idea === "object" && typeof idea.name === "string",
+  );
+}
+
+/**
+ * Option C: parallel per-angle Grok calls, then merge into one pool.
+ * Falls back to [] when every angle call fails (caller may try single-pass).
+ */
+async function searchMultiAngleWithAi(
+  config: GrokChatConfig,
+  query: string,
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+  angles: string[],
+): Promise<AiIdeaInput[]> {
+  const ideaCount = Math.max(
+    6,
+    Math.ceil(RESULT_POOL_SIZE / Math.max(angles.length, 1)),
+  );
+  const angleConfig = {
+    ...config,
+    // Slightly cooler than the blob path so each lane stays focused.
+    temperature: 0.7,
+    maxTokens: 4500,
+  };
+
+  const settled = await Promise.all(
+    angles.map(async (angle) => {
+      try {
+        const payload = await callGrokChat(
+          angleConfig,
+          buildAngleSystemPrompt(angle, ideaCount),
+          buildAngleUserPrompt(query, parsed, brief, angle, angles, ideaCount),
+        );
+        const ideas = ideasFromPayload(payload);
+        // Stamp primaryAngle when the model omitted it so diversity ranking
+        // can still cover this lane on the first page.
+        return ideas.map((idea) => ({
+          ...idea,
+          primaryAngle:
+            (typeof idea.primaryAngle === "string" && idea.primaryAngle.trim()) ||
+            (typeof idea.primaryTaste === "string" && idea.primaryTaste.trim()) ||
+            angle,
+        }));
+      } catch (error) {
+        console.error(`AI gift search angle error (${angle})`, error);
+        return [] as AiIdeaInput[];
+      }
+    }),
+  );
+
+  return settled.flat();
+}
+
 async function searchWithAi(
   query: string,
   options?: GiftSearchOptions,
@@ -139,103 +358,31 @@ async function searchWithAi(
   const apiKey = process.env.GIFTGURU_AI_API_KEY;
   if (!apiKey) return null;
 
-  const baseUrl = (process.env.GIFTGURU_AI_BASE_URL || "https://api.x.ai/v1").replace(
-    /\/$/,
-    "",
-  );
-  const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
   const parsed = parseGiftQuery(query);
   const brief = buildPersonalizationBrief(parsed);
   const forceResults = options?.forceResults === true;
   const similarTo = normalizeSeed(options?.similarTo);
 
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        // Slightly higher temperature so repeated searches with the same
-        // inputs still feel varied while staying on-brief.
-        temperature: similarTo ? 0.65 : 0.72,
-        max_tokens: 8000,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content: similarTo
-              ? [
-                  "You find gift alternatives that are closely related to a selected idea.",
-                  `Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[${IDEA_JSON_FIELDS}]}`,
-                  `Always set status to "results" and leave clarifyingQuestions empty. Return about ${RESULT_POOL_SIZE} concrete, varied alternatives.`,
-                  "SEEDING RULE: invent alternatives from the seed's title, whyItFits, category/genre, and price band. A Buy URL, image, or catalog id is NOT required — when those are missing, still return a full similar list from the idea text alone.",
-                  `HARD GENRE CONSTRAINT: every idea MUST stay in the same product genre/category as the seed (${similarTo.category || resolveGenreSignature(similarTo).category || "infer from seed name and whyItFits"}). Example: a skincare seed → only skincare/beauty-care products; never fashion, gadgets, jewelry, home decor, or other unrelated aisles.`,
-                  "If the seed is a specific product type (skincare, perfume, headphones, watch, coffee, wine, golf), keep that type — do not substitute a different type inside a broad aisle (perfume is not a stand-in for skincare).",
-                  "Within that genre, vary brand/material/finish/price band. Prefer neighboring options in the SAME lane over anything outside it.",
-                  "CRITICAL: Never return the exact same item. Exclude anything with the same product title/name (including trivial rewordings) or the same product identity/URL as the seed. Every idea must be a different product someone could buy instead.",
-                  "Do not return near-duplicates within the similar list: same brand + same product type, or titles that only differ by color/size/adjective.",
-                  "For each idea, whyItFits should briefly say how it relates to the seed (same genre) AND echo concrete details from the original shopper request when provided (person, occasion, tastes, budget).",
-                  "Set each idea's category to the seed's category (or the same genre label). Set primaryAngle to the seed's lane or a matching taste from the original request when useful.",
-                  UNIQUENESS_RULES,
-                  PERSONALIZATION_RULES,
-                  BUY_LINK_RULES,
-                ].join("\n")
-              : [
-                  "You invent personalized gift ideas for a real person described in the request. Specific beats generic — use every useful detail the shopper typed.",
-                  `Respond with JSON only in this shape: {"status":"results"|"needs_clarification","clarifyingQuestions":["..."],"ideas":[${IDEA_JSON_FIELDS}]}`,
-                  forceResults
-                    ? `The user asked to see gift ideas now. Set status to "results" and return ${RESULT_POOL_SIZE} concrete, varied ideas even if the request is thin (aim for a full browseable list — about ${RESULT_POOL_SIZE} items across categories and price points). Prefer gifts that still respect any details present; keep whyItFits honest about limited info and never invent fake tastes. Leave clarifyingQuestions empty.`
-                    : [
-                        'If the request is too generic to personalize (example: "gift for my mom" with little else), set status to "needs_clarification", return 2-4 short thoughtful clarifyingQuestions (interests/hobbies, budget, occasion/timing, style practical-vs-special, avoidances), and set ideas to []. Do not invent vague gift lists.',
-                        `If the request is specific enough (tastes/hobbies, budget, occasion, or a rich description of the person), set status to "results", leave clarifyingQuestions empty or omitted, and give about ${RESULT_POOL_SIZE} concrete gift ideas with approximate USD prices tightly tailored to that person. Cover a range of categories and price points only among ideas that still honor the brief; avoid near-duplicates and one-size-fits-all fillers.`,
-                      ].join(" "),
-                  UNIQUENESS_RULES,
-                  PERSONALIZATION_RULES,
-                  DIVERSITY_CONTRACT,
-                  BUY_LINK_RULES,
-                ].join("\n"),
-          },
-          {
-            role: "user",
-            content: similarTo
-              ? `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
-                  similarTo,
-                )}\nSeed JSON: ${JSON.stringify(
-                  similarTo,
-                )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
-                  parsed,
-                )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`
-              : `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\n${formatBriefForPrompt(
-                  brief,
-                )}\n${formatAnglesForPrompt(parsed, brief)}\nLocal specificity hint: ${
-                  isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
-                }\nforceResults: ${forceResults}`,
-          },
-        ],
-      }),
-    });
-
-    if (!response.ok) {
-      console.error("AI gift search failed", response.status);
-      return null;
-    }
-
-    const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = data.choices?.[0]?.message?.content;
-    if (!content) return null;
-
-    const json = JSON.parse(content) as AiPayload;
-
     if (similarTo) {
-      if (!Array.isArray(json.ideas) || json.ideas.length === 0) return null;
+      const config = resolveGrokConfig(apiKey, 0.65, 8000);
+      const json = await callGrokChat(
+        config,
+        buildSimilarSystemPrompt(similarTo),
+        `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
+          similarTo,
+        )}\nSeed JSON: ${JSON.stringify(
+          similarTo,
+        )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
+          parsed,
+        )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`,
+      );
+      if (!json) return null;
+      const rawIdeas = ideasFromPayload(json);
+      if (!rawIdeas.length) return null;
       const ideas = shapeIdeasForQuery(
         filterToSameGenre(
-          filterOutSeedMatches(mapIdeas(json.ideas), similarTo),
+          filterOutSeedMatches(mapIdeas(rawIdeas), similarTo),
           similarTo,
         ),
         parsed,
@@ -254,6 +401,42 @@ async function searchWithAi(
         note: `Similar ${lane} picks to “${similarTo.name}”.`,
       };
     }
+
+    const multiAngles = selectMultiPassAngles(parsed, brief);
+    const useMultiAngle =
+      multiAngles.length >= 2 &&
+      (forceResults || isQuerySpecificEnough(parsed));
+
+    if (useMultiAngle) {
+      const config = resolveGrokConfig(apiKey, 0.7, 4500);
+      const merged = await searchMultiAngleWithAi(
+        config,
+        query,
+        parsed,
+        brief,
+        multiAngles,
+      );
+      if (merged.length > 0) {
+        const ideas = shapeIdeasForQuery(mapIdeas(merged), parsed);
+        if (ideas.length) {
+          return {
+            status: "results",
+            ideas,
+            parsed,
+            provider: "ai",
+          };
+        }
+      }
+      // If every angle call failed or mapped empty, fall through to single-pass.
+    }
+
+    const config = resolveGrokConfig(apiKey, 0.72, 8000);
+    const json = await callGrokChat(
+      config,
+      buildPrimarySystemPrompt(forceResults),
+      buildPrimaryUserPrompt(query, parsed, brief, forceResults),
+    );
+    if (!json) return null;
 
     const questions = normalizeQuestions(json.clarifyingQuestions);
     const wantsClarify =
@@ -274,12 +457,13 @@ async function searchWithAi(
       };
     }
 
-    if (!Array.isArray(json.ideas) || json.ideas.length === 0) {
+    const rawIdeas = ideasFromPayload(json);
+    if (!rawIdeas.length) {
       // AI returned neither usable ideas nor questions — fall through to sample.
       return null;
     }
 
-    const ideas = shapeIdeasForQuery(mapIdeas(json.ideas), parsed);
+    const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed);
 
     return {
       status: "results",
