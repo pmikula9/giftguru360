@@ -1,5 +1,49 @@
 import type { ParsedGiftQuery } from "./types";
 
+const PORCELAIN_CHINA_HINT =
+  /\b(porcelain|tableware|dinnerware|bone\s*china|fine\s*china|tea\s*set|plates?|dishes|crockery|wedgwood|limoges)\b/i;
+const TRAVEL_CHINA_HINT =
+  /\b(travel|culture|chinese|beijing|shanghai|asia|hong\s*kong|trip\s+to\s+china|visit(?:ing)?\s+china|china\s+travel)\b/i;
+
+/**
+ * “China” can mean porcelain/tableware or travel/culture. Ask a quick
+ * clarify when both readings are still plausible.
+ */
+export function needsChinaClarify(parsed: ParsedGiftQuery): boolean {
+  const raw = parsed.raw || "";
+  const likes = parsed.likes.map((like) => like.toLowerCase());
+  const mentionsChina =
+    likes.some((like) => like === "china" || /(^|\s)china(\s|$)/.test(like)) ||
+    /\bchina\b/i.test(raw);
+
+  if (!mentionsChina) return false;
+
+  // Multi-word likes / phrases already pick a sense.
+  if (likes.some((like) => /bone\s*china|fine\s*china|porcelain|tableware|dinnerware/.test(like))) {
+    return false;
+  }
+  if (likes.some((like) => /travel|culture|chinese/.test(like))) {
+    return false;
+  }
+
+  if (PORCELAIN_CHINA_HINT.test(raw) || TRAVEL_CHINA_HINT.test(raw)) {
+    return false;
+  }
+
+  return true;
+}
+
+/** Short follow-ups for ambiguous taste words (e.g. china). */
+export function ambiguousTasteQuestions(parsed: ParsedGiftQuery): string[] {
+  const questions: string[] = [];
+  if (needsChinaClarify(parsed)) {
+    questions.push(
+      'When you say “china,” do you mean porcelain / tableware, or travel / culture related to China?',
+    );
+  }
+  return questions;
+}
+
 /**
  * Decide whether a gift request is specific enough to personalize,
  * or still too vague (e.g. "gift for my mom").
@@ -63,7 +107,7 @@ export function isQuerySpecificEnough(parsed: ParsedGiftQuery): boolean {
 
 /** Build 2–4 short clarifying prompts based on what’s missing. */
 export function buildClarifyingQuestions(parsed: ParsedGiftQuery): string[] {
-  const questions: string[] = [];
+  const questions: string[] = [...ambiguousTasteQuestions(parsed)];
   const who = parsed.recipient ? `your ${parsed.recipient}` : "them";
 
   if (parsed.likes.length === 0) {
