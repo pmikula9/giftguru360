@@ -27,6 +27,7 @@ import {
   resolveGenreSignature,
 } from "./similar";
 import {
+  ambiguousTasteQuestions,
   buildClarifyingQuestions,
   clarificationNote,
   isQuerySpecificEnough,
@@ -39,6 +40,7 @@ import type {
   ParsedGiftQuery,
   SimilarGiftSeed,
 } from "./types";
+import { verifyFirstPageProducts } from "./verify-products";
 
 /**
  * Pluggable gift search.
@@ -53,11 +55,30 @@ import type {
  * clarification, and excludes the seed by title/id/product. Both paths can
  * return clarifying questions when the request is too generic.
  *
+ * Hybrid invent→verify (first page): after invent + shape, look up exact PDPs
+ * for the first ~8 ideas (shopping API when keyed, else Grok web_search).
+ * Attach Buy + image only on strict title match — never remap to a wrong SKU.
+ *
  * Rich multi-taste requests use Option C: one focused Grok pass per angle
  * (parallel), then merge + existing diversity ranking. Thin / single-angle
  * requests stay on the single-call path. Find similar stays single-seed.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
  */
+
+async function withFirstPageVerify(
+  result: GiftSearchResult,
+): Promise<GiftSearchResult> {
+  if (result.status !== "results" || !result.ideas.length) return result;
+  // Expand / Find similar stay invent-only for this pilot.
+  if (result.expanded || result.similarTo) return result;
+  try {
+    const ideas = await verifyFirstPageProducts(result.ideas);
+    return { ...result, ideas };
+  } catch (error) {
+    console.error("First-page PDP verify error", error);
+    return result;
+  }
+}
 
 type AiPayload = {
   status?: string;
@@ -181,7 +202,7 @@ const DIVERSITY_CONTRACT = [
   "DIVERSITY CONTRACT:",
   "When the request lists multiple tastes/likes, treat each as an \"angle.\"",
   "Across the full idea list, cover every listed angle at least twice when possible.",
-  "In the first ~10 ideas, include at least one idea primarily for each listed angle.",
+  "In the first ~8 ideas, include at least one idea primarily for each listed angle.",
   "Do not return near-duplicates: same brand + same product type, or titles that only differ by color/size/adjective.",
   "Prefer distinct product types within an angle (wrap ≠ sweater ≠ scarf) before repeating a type.",
   'Add field "primaryAngle" on each idea: a short label copied from the shopper\'s tastes or a clear adjacent fit.',
@@ -210,7 +231,7 @@ function formatAnglesForPrompt(
   return [
     `Angles to cover (from likes / freeform hints): ${JSON.stringify(angles)}`,
     "For each idea set primaryAngle to one of these (or a clearly labeled adjacent fit).",
-    "Cover every listed angle in the first ~10 ideas when possible; avoid collapsing the whole list into one angle.",
+    "Cover every listed angle in the first ~8 ideas when possible; avoid collapsing the whole list into one angle.",
   ].join("\n");
 }
 
@@ -643,13 +664,13 @@ async function searchWithAi(
       if (merged.length > 0) {
         const ideas = shapeIdeasForQuery(mapIdeas(merged), parsed);
         if (ideas.length) {
-          return {
+          return withFirstPageVerify({
             status: "results",
             ideas,
             parsed,
             provider: "ai",
             moreAvailable: true,
-          };
+          });
         }
       }
       // If every angle call failed or mapped empty, fall through to single-pass.
@@ -690,20 +711,23 @@ async function searchWithAi(
 
     const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed);
 
-    return {
+    return withFirstPageVerify({
       status: "results",
       ideas,
       parsed,
       provider: "ai",
       moreAvailable: true,
-    };
+    });
   } catch (error) {
     console.error("AI gift search error", error);
     return null;
   }
 }
 
-function searchSample(query: string, options?: GiftSearchOptions): GiftSearchResult {
+async function searchSample(
+  query: string,
+  options?: GiftSearchOptions,
+): Promise<GiftSearchResult> {
   const parsed = parseGiftQuery(query);
   const similarTo = normalizeSeed(options?.similarTo);
   const expanding = options?.expand === true;
@@ -743,11 +767,13 @@ function searchSample(query: string, options?: GiftSearchOptions): GiftSearchRes
 
   const matched = matchSampleCatalog(parsed);
   if (!expanding) {
-    return {
+    // Sample catalog already carries curated PDPs; still run verify no-op path
+    // only when Buy is missing so behavior stays consistent.
+    return withFirstPageVerify({
       ...matched,
       status: "results",
       moreAvailable: true,
-    };
+    });
   }
 
   const ideas = filterExpandedIdeas(
@@ -784,7 +810,11 @@ export const giftProvider: GiftSearchProvider = {
         forceResults: true,
       });
       if (ai) return ai;
-      return searchSample(contextQuery, { ...options, similarTo, forceResults: true });
+      return await searchSample(contextQuery, {
+        ...options,
+        similarTo,
+        forceResults: true,
+      });
     }
 
     if (!trimmed) {
@@ -809,6 +839,28 @@ export const giftProvider: GiftSearchProvider = {
       };
     }
 
+    // Ambiguous tastes (e.g. china = porcelain vs travel) get a quick clarify
+    // even when the rest of the brief is rich — before invent runs.
+    if (!expanding && !options?.forceResults) {
+      const parsedEarly = parseGiftQuery(trimmed);
+      const ambiguous = ambiguousTasteQuestions(parsedEarly);
+      if (ambiguous.length > 0) {
+        const extras = isQuerySpecificEnough(parsedEarly)
+          ? []
+          : buildClarifyingQuestions(parsedEarly).filter(
+              (q) => !ambiguous.includes(q),
+            );
+        return {
+          status: "needs_clarification",
+          ideas: [],
+          parsed: parsedEarly,
+          provider: process.env.GIFTGURU_AI_API_KEY ? "ai" : "sample",
+          clarifyingQuestions: [...ambiguous, ...extras].slice(0, 4),
+          note: clarificationNote(parsedEarly),
+        };
+      }
+    }
+
     // Expand never asks clarifying questions — force results on every path.
     const searchOptions: GiftSearchOptions | undefined = expanding
       ? { ...options, forceResults: true, expand: true }
@@ -817,6 +869,6 @@ export const giftProvider: GiftSearchProvider = {
     const ai = await searchWithAi(trimmed, searchOptions);
     if (ai) return ai;
 
-    return searchSample(trimmed, searchOptions);
+    return await searchSample(trimmed, searchOptions);
   },
 };

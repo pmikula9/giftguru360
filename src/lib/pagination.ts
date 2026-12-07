@@ -1,5 +1,9 @@
-/** How many gift ideas to show on each results page. */
-export const PAGE_SIZE = 10;
+/**
+ * How many gift ideas to show on each results page.
+ * Hybrid invent→verify pilot: slightly fewer first-page cards so more of
+ * them can carry verified Buy links (load more / expand still fills the rest).
+ */
+export const PAGE_SIZE = 8;
 
 /**
  * How many ideas a search should aim to return in one response
