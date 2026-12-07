@@ -154,6 +154,19 @@ const BUY_LINK_RULES = [
   "Do not map ideas onto a fixed catalog or reuse the same small set of SKUs across different shoppers.",
 ].join(" ");
 
+/**
+ * When there is no verified PDP, the card is the idea itself — copy must be
+ * specific enough that a human can Google/find the gift without a Buy button.
+ */
+const NO_PDP_IDEA_RULES = [
+  "NO-BUY IDEA CONTRACT (when you omit url):",
+  "The title + whyItFits become the whole shoppable idea — write them as a clear, concrete findable description, not a vague vibe.",
+  "name: include a real brand (or well-known maker) + specific product type (e.g. \"Loro Piana baby cashmere wrap\", not \"luxury cashmere gift\").",
+  "whyItFits: 1–3 sentences that (a) name materials/finish/size or scent notes when relevant, (b) say what to search for if the exact SKU is hard to pin (brand + product type + key material), and (c) still cite why it fits THIS person from the request.",
+  "Ban hollow no-link copy like \"a nice cashmere piece\", \"something from Europe\", or \"a thoughtful China-inspired gift\" — those leave the shopper stranded.",
+  "Do not invent a fake Buy URL to compensate; stronger description is the correct substitute until a real PDP exists.",
+].join(" ");
+
 const IMAGE_RULES = [
   "Photos are optional and secondary to the idea itself (title, whyItFits, price).",
   "Only include imageUrl when you know a real HTTPS product photo URL for that exact item.",
@@ -228,7 +241,7 @@ function normalizeSeed(raw: SimilarGiftSeed | undefined): SimilarGiftSeed | null
         ? Math.max(0, raw.priceApprox)
         : undefined,
     whyItFits:
-      typeof raw.whyItFits === "string" ? raw.whyItFits.trim().slice(0, 400) : undefined,
+      typeof raw.whyItFits === "string" ? raw.whyItFits.trim().slice(0, 600) : undefined,
     url: typeof raw.url === "string" ? raw.url.trim().slice(0, 500) : undefined,
   };
 }
@@ -298,6 +311,7 @@ function buildPrimarySystemPrompt(forceResults: boolean): string {
     PERSONALIZATION_RULES,
     DIVERSITY_CONTRACT,
     BUY_LINK_RULES,
+    NO_PDP_IDEA_RULES,
     IMAGE_RULES,
   ].join("\n");
 }
@@ -319,6 +333,7 @@ function buildSimilarSystemPrompt(similarTo: SimilarGiftSeed): string {
     UNIQUENESS_RULES,
     PERSONALIZATION_RULES,
     BUY_LINK_RULES,
+    NO_PDP_IDEA_RULES,
     IMAGE_RULES,
   ].join("\n");
 }
@@ -335,6 +350,7 @@ function buildAngleSystemPrompt(angle: string, ideaCount: number): string {
     UNIQUENESS_RULES,
     PERSONALIZATION_RULES,
     BUY_LINK_RULES,
+    NO_PDP_IDEA_RULES,
     IMAGE_RULES,
   ].join("\n");
 }
@@ -389,6 +405,7 @@ function buildExpandSystemPrompt(batchSize: number): string {
     PERSONALIZATION_RULES,
     DIVERSITY_CONTRACT,
     BUY_LINK_RULES,
+    NO_PDP_IDEA_RULES,
     IMAGE_RULES,
   ].join("\n");
 }

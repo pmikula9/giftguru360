@@ -191,6 +191,21 @@ body {
   background: linear-gradient(160deg, rgba(242, 246, 243, 0.14), rgba(212, 176, 122, 0.08));
 }
 
+/* No-Buy cards: text-first ideas, not a broken shoppable SKU */
+.result-card--idea {
+  background: linear-gradient(160deg, rgba(242, 246, 243, 0.12), rgba(111, 155, 134, 0.06));
+  border-color: rgba(111, 155, 134, 0.28);
+}
+
+.result-card--idea:hover {
+  border-color: rgba(212, 176, 122, 0.4);
+  background: linear-gradient(160deg, rgba(242, 246, 243, 0.15), rgba(111, 155, 134, 0.1));
+}
+
+.idea-lookup-hint {
+  letter-spacing: 0.01em;
+}
+
 .search-shell {
   background: rgba(8, 22, 17, 0.55);
   border: 1px solid rgba(242, 246, 243, 0.16);

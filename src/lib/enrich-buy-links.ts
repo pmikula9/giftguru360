@@ -48,7 +48,9 @@ export function mapIdeasWithReliableBuyLinks(
     mapped.push({
       id: (typeof idea.id === "string" && idea.id.trim()) || `ai-${index}`,
       name,
-      whyItFits: idea.whyItFits || "A thoughtful match for this request.",
+      whyItFits:
+        (typeof idea.whyItFits === "string" && idea.whyItFits.trim()) ||
+        `Search for “${name}” — look for that brand and product type (materials and size notes help narrow results).`,
       priceApprox: Number(idea.priceApprox) > 0 ? Number(idea.priceApprox) : 0,
       category: idea.category || "Gift",
       matchScore: Number(idea.matchScore) || 80 - index,
