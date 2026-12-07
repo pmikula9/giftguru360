@@ -30,6 +30,8 @@ export function SaveToListDialog({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Load people when the dialog opens. Do not re-run when preferredPersonId
+  // changes mid-open (Save → onPersonLinked would wipe the success message).
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -37,6 +39,7 @@ export function SaveToListDialog({
     setError(null);
     setMessage(null);
     setNewName("");
+    const preferredAtOpen = preferredPersonId;
     void (async () => {
       try {
         const response = await fetch("/api/people", { cache: "no-store" });
@@ -55,8 +58,8 @@ export function SaveToListDialog({
           const list = data.people ?? [];
           setPeople(list);
           const preferred =
-            preferredPersonId && list.some((p) => p.id === preferredPersonId)
-              ? preferredPersonId
+            preferredAtOpen && list.some((p) => p.id === preferredAtOpen)
+              ? preferredAtOpen
               : list[0]?.id ?? "";
           setPersonId(preferred);
         }
@@ -69,7 +72,8 @@ export function SaveToListDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, preferredPersonId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only reset on open
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
