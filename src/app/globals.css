@@ -514,6 +514,65 @@ body {
   outline-offset: 3px;
 }
 
+.vote-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: 0.15rem;
+}
+
+.vote-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.85rem;
+  border: 1px solid rgba(242, 246, 243, 0.16);
+  background: rgba(8, 22, 17, 0.4);
+  color: var(--mist);
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.vote-btn:hover:not(:disabled) {
+  color: var(--foam);
+  border-color: rgba(212, 176, 122, 0.45);
+  transform: translateY(-1px);
+}
+
+.vote-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.vote-btn:focus-visible {
+  outline: 2px solid var(--champagne);
+  outline-offset: 3px;
+}
+
+.vote-btn--up.vote-btn--active {
+  color: var(--sage);
+  border-color: rgba(111, 155, 134, 0.65);
+  background: rgba(111, 155, 134, 0.18);
+}
+
+.vote-btn--down.vote-btn--active {
+  color: #e8a09a;
+  border-color: rgba(232, 160, 154, 0.55);
+  background: rgba(232, 160, 154, 0.14);
+}
+
+@media (max-width: 639px) {
+  .vote-btn {
+    width: 2.85rem;
+    height: 2.85rem;
+  }
+}
+
 .field-input {
   width: 100%;
   border-radius: 0.9rem;

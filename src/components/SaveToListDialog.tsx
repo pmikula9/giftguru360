@@ -10,6 +10,8 @@ type Props = {
   onClose: () => void;
   /** When set, pre-select this person in the save dialog (e.g. search-from-profile). */
   preferredPersonId?: string;
+  /** Fired after a successful save so the search can link thumbs to that person. */
+  onPersonLinked?: (personId: string) => void;
 };
 
 export function SaveToListDialog({
@@ -17,6 +19,7 @@ export function SaveToListDialog({
   open,
   onClose,
   preferredPersonId,
+  onPersonLinked,
 }: Props) {
   const titleId = useId();
   const [people, setPeople] = useState<PersonProfile[]>([]);
@@ -136,6 +139,7 @@ export function SaveToListDialog({
       const personName =
         people.find((p) => p.id === targetId)?.name || newName.trim() || "their list";
       setMessage(`Saved to ${personName}’s list.`);
+      onPersonLinked?.(targetId);
     } catch {
       setError("Network hiccup — try again.");
     } finally {

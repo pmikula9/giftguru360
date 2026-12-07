@@ -1,5 +1,9 @@
 import { applyDiversityRanking } from "./diversity";
-import type { GiftResultIdea, ParsedGiftQuery } from "./types";
+import {
+  applyStrongDislikeSoftFilter,
+  feedbackScoreBoost,
+} from "./feedback-signals";
+import type { GiftResultIdea, ParsedGiftQuery, TasteMemorySignal } from "./types";
 
 /** Bland marketing phrases that do not prove the idea fits *this* person. */
 const GENERIC_WHY_PATTERNS: RegExp[] = [
@@ -277,14 +281,16 @@ export function specificityBoost(
 }
 
 /**
- * Apply personalized why-copy, specificity scoring, then soft diversity
- * ranking (near-dupe collapse + first-page taste/brand coverage).
+ * Apply personalized why-copy, specificity scoring, thumbs memory boosts,
+ * then soft diversity ranking (near-dupe collapse + first-page taste/brand coverage).
  */
 export function shapeIdeasForQuery(
   ideas: GiftResultIdea[],
   parsed: ParsedGiftQuery,
+  options?: { tasteMemory?: TasteMemorySignal[]; forSimilar?: boolean },
 ): GiftResultIdea[] {
   const brief = buildPersonalizationBrief(parsed);
+  const tasteMemory = options?.tasteMemory ?? [];
   const personalized = ideas
     .map((idea) => {
       const whyItFits = personalizeWhyItFits(idea.whyItFits, parsed, {
@@ -295,12 +301,19 @@ export function shapeIdeasForQuery(
         0,
         Math.min(
           100,
-          Math.round(idea.matchScore + specificityBoost({ ...idea, whyItFits }, parsed)),
+          Math.round(
+            idea.matchScore +
+              specificityBoost({ ...idea, whyItFits }, parsed) +
+              feedbackScoreBoost({ ...idea, whyItFits }, tasteMemory),
+          ),
         ),
       );
       return { ...idea, whyItFits, matchScore };
     })
     .sort((a, b) => b.matchScore - a.matchScore);
 
-  return applyDiversityRanking(personalized, parsed, brief);
+  const ranked = applyDiversityRanking(personalized, parsed, brief);
+  return applyStrongDislikeSoftFilter(ranked, tasteMemory, {
+    forSimilar: options?.forSimilar === true,
+  });
 }

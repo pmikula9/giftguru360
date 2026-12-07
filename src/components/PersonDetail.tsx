@@ -7,6 +7,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { personSearchHref } from "@/lib/person-search-query";
 import {
   emptyPersonForm,
+  type IdeaFeedbackSummary,
   type PersonFormValues,
   type PersonProfile,
   type SavedGift,
@@ -42,6 +43,7 @@ function GiftThumb({ imageUrl }: { imageUrl: string | null }) {
 export function PersonDetail({ personId }: { personId: string }) {
   const [person, setPerson] = useState<PersonProfile | null>(null);
   const [gifts, setGifts] = useState<SavedGift[]>([]);
+  const [feedback, setFeedback] = useState<IdeaFeedbackSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -58,16 +60,19 @@ export function PersonDetail({ personId }: { personId: string }) {
       const data = (await response.json()) as {
         person?: PersonProfile;
         gifts?: SavedGift[];
+        feedback?: IdeaFeedbackSummary[];
         error?: string;
       };
       if (!response.ok || !data.person) {
         setError(data.error || "Person not found.");
         setPerson(null);
         setGifts([]);
+        setFeedback([]);
         return;
       }
       setPerson(data.person);
       setGifts(data.gifts ?? []);
+      setFeedback(data.feedback ?? []);
       setForm({
         name: data.person.name,
         relationship: data.person.relationship,
@@ -243,6 +248,37 @@ export function PersonDetail({ personId }: { personId: string }) {
               <p className="mt-5 text-sm text-[color:var(--danger)]" role="alert">
                 {error}
               </p>
+            ) : null}
+
+            {feedback.length > 0 ? (
+              <section className="mt-10">
+                <h2 className="font-[family-name:var(--font-fraunces)] text-2xl text-foam">
+                  Taste memory
+                </h2>
+                <p className="mt-2 text-sm text-text-muted">
+                  Thumbs from gift searches — used to steer future ideas for{" "}
+                  {person.name}.
+                </p>
+                <ul className="mt-4 grid list-none gap-2 p-0 sm:grid-cols-2">
+                  {feedback.slice(0, 16).map((item) => (
+                    <li
+                      key={item.id}
+                      className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3 text-sm"
+                    >
+                      <p className="text-xs tracking-[0.12em] uppercase text-sage">
+                        {item.vote === "up" ? "More like this" : "Less like this"}
+                        {item.category ? ` · ${item.category}` : ""}
+                      </p>
+                      <p className="mt-1 font-medium text-foam">{item.title}</p>
+                      {item.brand || item.primaryAngle ? (
+                        <p className="mt-1 text-xs text-mist">
+                          {[item.brand, item.primaryAngle].filter(Boolean).join(" · ")}
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
 
             <section className="mt-10">

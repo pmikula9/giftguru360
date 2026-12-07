@@ -1,5 +1,6 @@
 import { jsonPrivate, requirePerson } from "@/lib/auth";
 import { sql } from "@/lib/db";
+import { listFeedbackForPerson } from "@/lib/feedback";
 import {
   getPersonForOwner,
   listGiftsForPerson,
@@ -21,10 +22,14 @@ export async function GET(request: Request, context: RouteContext) {
     if (!person) {
       return jsonPrivate({ error: "Person not found." }, { status: 404 });
     }
-    const gifts = await listGiftsForPerson(identity, id);
+    const [gifts, feedback] = await Promise.all([
+      listGiftsForPerson(identity, id),
+      listFeedbackForPerson(identity, id),
+    ]);
     return jsonPrivate({
       person: mapPerson(person, gifts.length),
       gifts,
+      feedback,
     });
   } catch {
     return jsonPrivate(
