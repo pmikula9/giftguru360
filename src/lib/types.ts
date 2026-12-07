@@ -87,6 +87,23 @@ export type GiftSearchResult = {
    * exhausted (e.g. sample catalog fully shown) or returned nothing new.
    */
   moreAvailable?: boolean;
+  /**
+   * Normalized title → up/down for cards that match remembered thumbs
+   * (saved person + optional same-session votes).
+   */
+  feedbackByTitle?: Record<string, "up" | "down">;
+};
+
+/** Compact thumbs memory passed into prompts + ranking. */
+export type TasteMemorySignal = {
+  vote: "up" | "down";
+  title: string;
+  brand: string;
+  category: string;
+  primaryAngle: string;
+  whySnippet: string;
+  sourceGiftId?: string | null;
+  titleKey?: string;
 };
 
 export type GiftSearchOptions = {
@@ -105,6 +122,11 @@ export type GiftSearchOptions = {
   dislikedTitles?: string[];
   /** Titles the shopper liked — gently prefer more like these when present. */
   likedTitles?: string[];
+  /**
+   * Likes / dislikes for this person (persisted + same-session).
+   * Steers Grok prompts and light ranking; Find similar respects strong dislikes.
+   */
+  tasteMemory?: TasteMemorySignal[];
 };
 
 export type GiftSearchProvider = {

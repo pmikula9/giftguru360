@@ -29,6 +29,18 @@ export type SavedGift = {
   createdAt: string;
 };
 
+/** Remembered thumbs on gift ideas for this person. */
+export type IdeaFeedbackSummary = {
+  id: string;
+  personId: string;
+  title: string;
+  brand: string;
+  category: string;
+  primaryAngle: string;
+  vote: "up" | "down";
+  updatedAt: string;
+};
+
 export type PersonFormValues = {
   name: string;
   relationship: string;

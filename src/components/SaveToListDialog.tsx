@@ -10,6 +10,8 @@ type Props = {
   onClose: () => void;
   /** When set, pre-select this person in the save dialog (e.g. search-from-profile). */
   preferredPersonId?: string;
+  /** Fired after a successful save so the search can link thumbs to that person. */
+  onPersonLinked?: (personId: string) => void;
 };
 
 export function SaveToListDialog({
@@ -17,6 +19,7 @@ export function SaveToListDialog({
   open,
   onClose,
   preferredPersonId,
+  onPersonLinked,
 }: Props) {
   const titleId = useId();
   const [people, setPeople] = useState<PersonProfile[]>([]);
@@ -27,6 +30,8 @@ export function SaveToListDialog({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Load people when the dialog opens. Do not re-run when preferredPersonId
+  // changes mid-open (Save → onPersonLinked would wipe the success message).
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -34,6 +39,7 @@ export function SaveToListDialog({
     setError(null);
     setMessage(null);
     setNewName("");
+    const preferredAtOpen = preferredPersonId;
     void (async () => {
       try {
         const response = await fetch("/api/people", { cache: "no-store" });
@@ -52,8 +58,8 @@ export function SaveToListDialog({
           const list = data.people ?? [];
           setPeople(list);
           const preferred =
-            preferredPersonId && list.some((p) => p.id === preferredPersonId)
-              ? preferredPersonId
+            preferredAtOpen && list.some((p) => p.id === preferredAtOpen)
+              ? preferredAtOpen
               : list[0]?.id ?? "";
           setPersonId(preferred);
         }
@@ -66,7 +72,8 @@ export function SaveToListDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, preferredPersonId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only reset on open
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -136,6 +143,7 @@ export function SaveToListDialog({
       const personName =
         people.find((p) => p.id === targetId)?.name || newName.trim() || "their list";
       setMessage(`Saved to ${personName}’s list.`);
+      onPersonLinked?.(targetId);
     } catch {
       setError("Network hiccup — try again.");
     } finally {

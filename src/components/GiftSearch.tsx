@@ -4,6 +4,12 @@ import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { SaveToListDialog } from "@/components/SaveToListDialog";
 import { SiteHeader } from "@/components/SiteHeader";
+import {
+  extractBrandHint,
+  feedbackTitleKey,
+  type FeedbackVote,
+  type TasteMemorySignal,
+} from "@/lib/feedback-signals";
 import { PAGE_SIZE } from "@/lib/pagination";
 import type { GiftResultIdea, GiftSearchResult } from "@/lib/types";
 
@@ -49,6 +55,22 @@ function combineQuery(base: string, details: string): string {
   return `${a}. Extra details: ${b}`;
 }
 
+function signalFromCard(
+  idea: GiftResultIdea,
+  vote: FeedbackVote,
+): TasteMemorySignal {
+  return {
+    vote,
+    title: idea.name,
+    brand: extractBrandHint(idea.name),
+    category: idea.category || "",
+    primaryAngle: idea.primaryAngle || "",
+    whySnippet: idea.whyItFits || "",
+    sourceGiftId: idea.id,
+    titleKey: feedbackTitleKey(idea.name),
+  };
+}
+
 export function GiftSearch() {
   const inputId = useId();
   const detailsId = useId();
@@ -69,19 +91,37 @@ export function GiftSearch() {
   const [canExpandMore, setCanExpandMore] = useState(true);
   /** Last Find-similar seed so expand stays in the same genre. */
   const [similarSeed, setSimilarSeed] = useState<GiftResultIdea | null>(null);
-  /**
-   * Person feedback titles (thumbs) when present — expand steers with these.
-   * Empty until thumbs UI lands; expand still works without them.
-   */
-  const [likedTitles] = useState<string[]>([]);
-  const [dislikedTitles] = useState<string[]>([]);
+  /** Same-session thumbs (and hydrated persisted votes) keyed by title. */
+  const [voteByTitle, setVoteByTitle] = useState<Record<string, FeedbackVote>>(
+    {},
+  );
+  const [sessionSignals, setSessionSignals] = useState<TasteMemorySignal[]>([]);
+  const [feedbackBusyKey, setFeedbackBusyKey] = useState<string | null>(null);
+
+  const sessionSignalsRef = useRef(sessionSignals);
+  sessionSignalsRef.current = sessionSignals;
+  const preferredPersonIdRef = useRef(preferredPersonId);
+  preferredPersonIdRef.current = preferredPersonId;
+
+  const likedTitles = sessionSignals
+    .filter((s) => s.vote === "up")
+    .map((s) => s.title);
+  const dislikedTitles = sessionSignals
+    .filter((s) => s.vote === "down")
+    .map((s) => s.title);
 
   async function runSearch(
     nextQuery: string,
-    options?: { forceResults?: boolean; similarTo?: GiftResultIdea },
+    options?: {
+      forceResults?: boolean;
+      similarTo?: GiftResultIdea;
+      personId?: string;
+    },
   ) {
     const trimmed = nextQuery.trim();
     const similarTo = options?.similarTo;
+    const linkedPersonId =
+      options?.personId ?? preferredPersonIdRef.current ?? "";
 
     if (!similarTo && !trimmed) {
       setError("Tell me a little about who you’re shopping for.");
@@ -111,6 +151,10 @@ export function GiftSearch() {
         body: JSON.stringify({
           query: trimmed || similarTo?.name || "",
           forceResults: options?.forceResults === true,
+          personId: linkedPersonId || undefined,
+          sessionFeedback: linkedPersonId
+            ? undefined
+            : sessionSignalsRef.current,
           // Seed from the idea itself (title / why / category / price). A Buy
           // PDP URL is optional — Find similar must still work without one.
           similarTo: similarTo
@@ -142,6 +186,24 @@ export function GiftSearch() {
       setResult(data);
       setPage(1);
       setCanExpandMore(data.moreAvailable !== false);
+      if (data.feedbackByTitle) {
+        setVoteByTitle((prev) => ({ ...prev, ...data.feedbackByTitle }));
+        // Keep expand liked/disliked titles in sync with remembered votes.
+        if (data.status === "results" && data.ideas?.length) {
+          setSessionSignals((prev) => {
+            const byKey = new Map(
+              prev.map((s) => [s.titleKey || feedbackTitleKey(s.title), s]),
+            );
+            for (const idea of data.ideas) {
+              const key = feedbackTitleKey(idea.name);
+              const vote = data.feedbackByTitle?.[key];
+              if (!vote || !key) continue;
+              byKey.set(key, signalFromCard(idea, vote));
+            }
+            return Array.from(byKey.values()).slice(-40);
+          });
+        }
+      }
       if (data.status === "needs_clarification") {
         setBaseQuery(trimmed);
         setDetails("");
@@ -177,8 +239,11 @@ export function GiftSearch() {
     profileSearchStarted.current = true;
     const person = searchParams.get("person")?.trim() ?? "";
     setQuery(q);
-    if (person) setPreferredPersonId(person);
-    void runSearchRef.current(q);
+    if (person) {
+      setPreferredPersonId(person);
+      preferredPersonIdRef.current = person;
+    }
+    void runSearchRef.current(q, person ? { personId: person } : undefined);
   }, [searchParams]);
 
   function findSimilar(idea: GiftResultIdea) {
@@ -205,6 +270,7 @@ export function GiftSearch() {
         url: idea.url,
       }));
       const seed = result.similarTo ? similarSeed : null;
+      const linkedPersonId = preferredPersonIdRef.current || "";
 
       const response = await fetch("/api/gifts", {
         method: "POST",
@@ -216,6 +282,10 @@ export function GiftSearch() {
           excludeIdeas,
           dislikedTitles,
           likedTitles,
+          personId: linkedPersonId || undefined,
+          sessionFeedback: linkedPersonId
+            ? undefined
+            : sessionSignalsRef.current,
           similarTo:
             result.similarTo && seed
               ? {
@@ -284,6 +354,9 @@ export function GiftSearch() {
         expanded: true,
       });
       setCanExpandMore(data.moreAvailable !== false);
+      if (data.feedbackByTitle) {
+        setVoteByTitle((prev) => ({ ...prev, ...data.feedbackByTitle }));
+      }
       setPage(nextPage);
       requestAnimationFrame(() => {
         document.getElementById("gift-results")?.scrollIntoView({
@@ -298,8 +371,79 @@ export function GiftSearch() {
     }
   }
 
+  async function setIdeaVote(idea: GiftResultIdea, next: FeedbackVote | null) {
+    const key = feedbackTitleKey(idea.name);
+    if (!key) return;
+    const previous = voteByTitle[key] ?? null;
+    setFeedbackBusyKey(key);
+
+    // Optimistic UI + session memory (works without a saved person).
+    setVoteByTitle((prev) => {
+      const copy = { ...prev };
+      if (!next) delete copy[key];
+      else copy[key] = next;
+      return copy;
+    });
+    setSessionSignals((prev) => {
+      const without = prev.filter(
+        (s) => (s.titleKey || feedbackTitleKey(s.title)) !== key,
+      );
+      if (!next) return without;
+      return [...without, signalFromCard(idea, next)].slice(-40);
+    });
+
+    try {
+      if (preferredPersonId) {
+        const response = await fetch("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            personId: preferredPersonId,
+            vote: next ?? "clear",
+            idea: {
+              id: idea.id,
+              name: idea.name,
+              category: idea.category,
+              primaryAngle: idea.primaryAngle,
+              whyItFits: idea.whyItFits,
+            },
+          }),
+        });
+        const data = (await response.json()) as { error?: string };
+        if (!response.ok) {
+          // Roll back optimistic state.
+          setVoteByTitle((prev) => {
+            const copy = { ...prev };
+            if (!previous) delete copy[key];
+            else copy[key] = previous;
+            return copy;
+          });
+          setError(data.error || "Couldn’t save that thumbs vote.");
+        }
+      }
+    } catch {
+      setVoteByTitle((prev) => {
+        const copy = { ...prev };
+        if (!previous) delete copy[key];
+        else copy[key] = previous;
+        return copy;
+      });
+      setError("Network hiccup — thumbs not saved.");
+    } finally {
+      setFeedbackBusyKey(null);
+    }
+  }
+
+  function onThumbClick(idea: GiftResultIdea, vote: FeedbackVote) {
+    const key = feedbackTitleKey(idea.name);
+    const current = voteByTitle[key];
+    void setIdeaVote(idea, current === vote ? null : vote);
+  }
+
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Fresh typed search without a linked person — keep session thumbs for
+    // same-session steering, but clear the preferred person link.
     setPreferredPersonId("");
     void runSearch(query);
   }
@@ -581,7 +725,10 @@ export function GiftSearch() {
                         : "Nearby alternatives from your AI helper — not the same item."
                       : result.provider === "sample"
                         ? "Picked from GiftGuru360’s starter gift list."
-                        : "Picked with your connected AI helper."}
+                        : "Picked with your connected AI helper."}{" "}
+                    {preferredPersonId
+                      ? "Thumbs remember for this person."
+                      : "Thumbs steer this search session — save a person to remember later."}
                   </p>
                 </div>
 
@@ -687,6 +834,85 @@ export function GiftSearch() {
                             >
                               Save to list
                             </button>
+                            {(() => {
+                              const titleKey = feedbackTitleKey(idea.name);
+                              const vote = voteByTitle[titleKey];
+                              const busy = feedbackBusyKey === titleKey;
+                              return (
+                                <div
+                                  className="vote-group"
+                                  role="group"
+                                  aria-label={`Rate ${idea.name}`}
+                                >
+                                  <button
+                                    type="button"
+                                    className={
+                                      vote === "up"
+                                        ? "vote-btn vote-btn--up vote-btn--active"
+                                        : "vote-btn vote-btn--up"
+                                    }
+                                    aria-pressed={vote === "up"}
+                                    aria-label={
+                                      vote === "up"
+                                        ? "Remove thumbs up"
+                                        : "Thumbs up — more like this"
+                                    }
+                                    title="More like this"
+                                    disabled={busy}
+                                    onClick={() => onThumbClick(idea, "up")}
+                                  >
+                                    <svg
+                                      viewBox="0 0 24 24"
+                                      width="18"
+                                      height="18"
+                                      fill="none"
+                                      aria-hidden="true"
+                                    >
+                                      <path
+                                        d="M8 10v10M8 20H5.5A1.5 1.5 0 014 18.5v-7A1.5 1.5 0 015.5 10H8m0 0l3.2-6.1A2 2 0 0113 3h.3a2.2 2.2 0 012.1 2.7L14.5 10H19a2 2 0 011.9 2.5l-1.2 5A2.5 2.5 0 0117.3 20H8"
+                                        stroke="currentColor"
+                                        strokeWidth="1.7"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={
+                                      vote === "down"
+                                        ? "vote-btn vote-btn--down vote-btn--active"
+                                        : "vote-btn vote-btn--down"
+                                    }
+                                    aria-pressed={vote === "down"}
+                                    aria-label={
+                                      vote === "down"
+                                        ? "Remove thumbs down"
+                                        : "Thumbs down — less like this"
+                                    }
+                                    title="Less like this"
+                                    disabled={busy}
+                                    onClick={() => onThumbClick(idea, "down")}
+                                  >
+                                    <svg
+                                      viewBox="0 0 24 24"
+                                      width="18"
+                                      height="18"
+                                      fill="none"
+                                      aria-hidden="true"
+                                    >
+                                      <path
+                                        d="M16 14V4M16 4h2.5A1.5 1.5 0 0120 5.5v7A1.5 1.5 0 0118.5 14H16m0 0l-3.2 6.1A2 2 0 0111 21h-.3a2.2 2.2 0 01-2.1-2.7L9.5 14H5a2 2 0 01-1.9-2.5l1.2-5A2.5 2.5 0 016.7 4H16"
+                                        stroke="currentColor"
+                                        strokeWidth="1.7"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      />
+                                    </svg>
+                                  </button>
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -789,6 +1015,35 @@ export function GiftSearch() {
           open
           preferredPersonId={preferredPersonId || undefined}
           onClose={() => setSaveIdea(null)}
+          onPersonLinked={(personId) => {
+            setPreferredPersonId(personId);
+            // Persist any same-session thumbs onto the newly linked person.
+            const pending = sessionSignalsRef.current;
+            if (!pending.length) return;
+            void (async () => {
+              for (const signal of pending) {
+                try {
+                  await fetch("/api/feedback", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      personId,
+                      vote: signal.vote,
+                      idea: {
+                        id: signal.sourceGiftId || undefined,
+                        name: signal.title,
+                        category: signal.category,
+                        primaryAngle: signal.primaryAngle,
+                        whyItFits: signal.whySnippet,
+                      },
+                    }),
+                  });
+                } catch {
+                  // Best-effort flush; later thumbs still persist.
+                }
+              }
+            })();
+          }}
         />
       ) : null}
     </>

@@ -3,8 +3,16 @@ import {
   sanitizeExcludeIdeas,
   sanitizeTitleList,
 } from "@/lib/expand-ideas";
+import {
+  listFeedbackForPerson,
+  mergeTasteSignals,
+  normalizeSessionSignals,
+  signalFromRow,
+  votesByTitleKey,
+} from "@/lib/feedback";
 import { allowGiftSearch } from "@/lib/gift-rate-limit";
 import { giftProvider } from "@/lib/gift-provider";
+import { getPersonForOwner, trimField } from "@/lib/people";
 import type { SimilarGiftSeed } from "@/lib/types";
 
 function parseSimilarTo(raw: unknown): SimilarGiftSeed | undefined {
@@ -21,6 +29,20 @@ function parseSimilarTo(raw: unknown): SimilarGiftSeed | undefined {
     whyItFits: typeof body.whyItFits === "string" ? body.whyItFits : undefined,
     url: typeof body.url === "string" ? body.url : undefined,
   };
+}
+
+function uniqueTitles(...lists: string[][]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    for (const title of list) {
+      const key = title.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(title.trim());
+    }
+  }
+  return out.slice(0, 40);
 }
 
 export async function POST(request: Request) {
@@ -46,14 +68,16 @@ export async function POST(request: Request) {
       excludeIdeas?: unknown;
       dislikedTitles?: unknown;
       likedTitles?: unknown;
+      personId?: unknown;
+      sessionFeedback?: unknown;
     };
     const query = typeof body.query === "string" ? body.query : "";
     const forceResults = body.forceResults === true;
     const expand = body.expand === true;
     const similarTo = parseSimilarTo(body.similarTo);
     const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
-    const dislikedTitles = expand ? sanitizeTitleList(body.dislikedTitles) : [];
-    const likedTitles = expand ? sanitizeTitleList(body.likedTitles) : [];
+    const personId = trimField(body.personId, 80);
+    const sessionFeedback = normalizeSessionSignals(body.sessionFeedback);
 
     if (!similarTo && !query.trim()) {
       return jsonPrivate(
@@ -69,6 +93,25 @@ export async function POST(request: Request) {
       );
     }
 
+    let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
+    if (personId) {
+      const person = await getPersonForOwner(identity, personId);
+      if (person) {
+        const rows = await listFeedbackForPerson(identity, personId);
+        persistedSignals = rows.map(signalFromRow);
+      }
+    }
+
+    const tasteMemory = mergeTasteSignals(persistedSignals, sessionFeedback);
+    const likedTitles = uniqueTitles(
+      sanitizeTitleList(body.likedTitles),
+      tasteMemory.filter((s) => s.vote === "up").map((s) => s.title),
+    );
+    const dislikedTitles = uniqueTitles(
+      sanitizeTitleList(body.dislikedTitles),
+      tasteMemory.filter((s) => s.vote === "down").map((s) => s.title),
+    );
+
     const result = await giftProvider.search(query, {
       forceResults: forceResults || expand,
       similarTo,
@@ -76,8 +119,13 @@ export async function POST(request: Request) {
       excludeIdeas,
       dislikedTitles,
       likedTitles,
+      tasteMemory,
     });
-    return jsonPrivate(result);
+
+    return jsonPrivate({
+      ...result,
+      feedbackByTitle: votesByTitleKey(tasteMemory),
+    });
   } catch {
     return jsonPrivate(
       { error: "Something went wrong finding gifts. Try again." },

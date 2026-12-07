@@ -13,6 +13,10 @@ import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
 import { EXPAND_BATCH_SIZE, RESULT_POOL_SIZE } from "./pagination";
 import { parseGiftQuery } from "./parse-query";
 import {
+  applyTasteMemoryRanking,
+  formatTasteMemoryForPrompt,
+} from "./feedback-signals";
+import {
   buildPersonalizationBrief,
   formatBriefForPrompt,
   shapeIdeasForQuery,
@@ -39,6 +43,7 @@ import type {
   GiftSearchResult,
   ParsedGiftQuery,
   SimilarGiftSeed,
+  TasteMemorySignal,
 } from "./types";
 import { verifyFirstPageProducts } from "./verify-products";
 
@@ -376,17 +381,30 @@ function buildAngleSystemPrompt(angle: string, ideaCount: number): string {
   ].join("\n");
 }
 
+function appendTasteMemory(
+  prompt: string,
+  tasteMemory: TasteMemorySignal[] | undefined,
+  options?: { forSimilar?: boolean },
+): string {
+  const block = formatTasteMemoryForPrompt(tasteMemory ?? [], options);
+  return block ? `${prompt}\n${block}` : prompt;
+}
+
 function buildPrimaryUserPrompt(
   query: string,
   parsed: ParsedGiftQuery,
   brief: PersonalizationBrief,
   forceResults: boolean,
+  tasteMemory?: TasteMemorySignal[],
 ): string {
-  return `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\n${formatBriefForPrompt(
-    brief,
-  )}\n${formatAnglesForPrompt(parsed, brief)}\nLocal specificity hint: ${
-    isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
-  }\nforceResults: ${forceResults}`;
+  return appendTasteMemory(
+    `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\n${formatBriefForPrompt(
+      brief,
+    )}\n${formatAnglesForPrompt(parsed, brief)}\nLocal specificity hint: ${
+      isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
+    }\nforceResults: ${forceResults}`,
+    tasteMemory,
+  );
 }
 
 function buildAngleUserPrompt(
@@ -396,19 +414,23 @@ function buildAngleUserPrompt(
   angle: string,
   allAngles: string[],
   ideaCount: number,
+  tasteMemory?: TasteMemorySignal[],
 ): string {
-  return [
-    `Gift request: ${query}`,
-    `Parsed hints: ${JSON.stringify(parsed)}`,
-    formatBriefForPrompt(brief),
-    `FOCUS ANGLE for this pass: ${angle}`,
-    `Other angles being covered in parallel (do not try to cover them here — stay on "${angle}"): ${JSON.stringify(
-      allAngles.filter((a) => a.toLowerCase() !== angle.toLowerCase()),
-    )}`,
-    `Return about ${ideaCount} ideas. Set primaryAngle to "${angle}" (or a clear adjacent label under it).`,
-    "Think first about how this angle shows up in their life alongside their other tastes, lifestyle, occasion, and budget — then invent concrete products (brand + type + material/finish).",
-    "Avoid luxury tropes and padding; every idea should feel considered for THIS person.",
-  ].join("\n");
+  return appendTasteMemory(
+    [
+      `Gift request: ${query}`,
+      `Parsed hints: ${JSON.stringify(parsed)}`,
+      formatBriefForPrompt(brief),
+      `FOCUS ANGLE for this pass: ${angle}`,
+      `Other angles being covered in parallel (do not try to cover them here — stay on "${angle}"): ${JSON.stringify(
+        allAngles.filter((a) => a.toLowerCase() !== angle.toLowerCase()),
+      )}`,
+      `Return about ${ideaCount} ideas. Set primaryAngle to "${angle}" (or a clear adjacent label under it).`,
+      "Think first about how this angle shows up in their life alongside their other tastes, lifestyle, occasion, and budget — then invent concrete products (brand + type + material/finish).",
+      "Avoid luxury tropes and padding; every idea should feel considered for THIS person.",
+    ].join("\n"),
+    tasteMemory,
+  );
 }
 
 function buildExpandSystemPrompt(batchSize: number): string {
@@ -488,6 +510,7 @@ async function searchMultiAngleWithAi(
   parsed: ParsedGiftQuery,
   brief: PersonalizationBrief,
   angles: string[],
+  tasteMemory?: TasteMemorySignal[],
 ): Promise<AiIdeaInput[]> {
   const ideaCount = Math.max(
     6,
@@ -506,7 +529,15 @@ async function searchMultiAngleWithAi(
         const payload = await callGrokChat(
           angleConfig,
           buildAngleSystemPrompt(angle, ideaCount),
-          buildAngleUserPrompt(query, parsed, brief, angle, angles, ideaCount),
+          buildAngleUserPrompt(
+            query,
+            parsed,
+            brief,
+            angle,
+            angles,
+            ideaCount,
+            tasteMemory,
+          ),
         );
         const ideas = ideasFromPayload(payload);
         // Stamp primaryAngle when the model omitted it so diversity ranking
@@ -623,6 +654,8 @@ async function searchWithAi(
   const brief = buildPersonalizationBrief(parsed);
   const forceResults = options?.forceResults === true;
   const similarTo = normalizeSeed(options?.similarTo);
+  const tasteMemory = options?.tasteMemory ?? [];
+  const shapeOpts = { tasteMemory, forSimilar: Boolean(similarTo) };
 
   try {
     if (similarTo) {
@@ -630,13 +663,17 @@ async function searchWithAi(
       const json = await callGrokChat(
         config,
         buildSimilarSystemPrompt(similarTo),
-        `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
-          similarTo,
-        )}\nSeed JSON: ${JSON.stringify(
-          similarTo,
-        )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
-          parsed,
-        )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`,
+        appendTasteMemory(
+          `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
+            similarTo,
+          )}\nSeed JSON: ${JSON.stringify(
+            similarTo,
+          )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
+            parsed,
+          )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`,
+          tasteMemory,
+          { forSimilar: true },
+        ),
       );
       if (!json) return null;
       const rawIdeas = ideasFromPayload(json);
@@ -647,6 +684,7 @@ async function searchWithAi(
           similarTo,
         ),
         parsed,
+        shapeOpts,
       );
       if (!ideas.length) return null;
       const lane =
@@ -677,9 +715,10 @@ async function searchWithAi(
         parsed,
         brief,
         multiAngles,
+        tasteMemory,
       );
       if (merged.length > 0) {
-        const ideas = shapeIdeasForQuery(mapIdeas(merged), parsed);
+        const ideas = shapeIdeasForQuery(mapIdeas(merged), parsed, shapeOpts);
         if (ideas.length) {
           return withFirstPageVerify({
             status: "results",
@@ -697,7 +736,7 @@ async function searchWithAi(
     const json = await callGrokChat(
       config,
       buildPrimarySystemPrompt(forceResults),
-      buildPrimaryUserPrompt(query, parsed, brief, forceResults),
+      buildPrimaryUserPrompt(query, parsed, brief, forceResults, tasteMemory),
     );
     if (!json) return null;
 
@@ -726,7 +765,7 @@ async function searchWithAi(
       return null;
     }
 
-    const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed);
+    const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed, shapeOpts);
 
     return withFirstPageVerify({
       status: "results",
@@ -749,14 +788,22 @@ async function searchSample(
   const similarTo = normalizeSeed(options?.similarTo);
   const expanding = options?.expand === true;
   const { excludeIdeas, dislikedTitles } = normalizeExpandHints(options);
+  const tasteMemory = options?.tasteMemory ?? [];
 
   if (similarTo) {
     const matched = matchSimilarSampleCatalog(similarTo, parsed);
+    const ranked = applyTasteMemoryRanking(matched.ideas, tasteMemory, {
+      forSimilar: true,
+    });
     if (!expanding) {
-      return { ...matched, moreAvailable: matched.ideas.length > 0 };
+      return {
+        ...matched,
+        ideas: ranked,
+        moreAvailable: ranked.length > 0,
+      };
     }
     const ideas = filterExpandedIdeas(
-      matched.ideas,
+      ranked,
       excludeIdeas,
       dislikedTitles,
     ).slice(0, EXPAND_BATCH_SIZE);
@@ -783,18 +830,20 @@ async function searchSample(
   }
 
   const matched = matchSampleCatalog(parsed);
+  const ranked = applyTasteMemoryRanking(matched.ideas, tasteMemory);
   if (!expanding) {
     // Sample catalog already carries curated PDPs; still run verify no-op path
     // only when Buy is missing so behavior stays consistent.
     return withFirstPageVerify({
       ...matched,
+      ideas: ranked,
       status: "results",
       moreAvailable: true,
     });
   }
 
   const ideas = filterExpandedIdeas(
-    matched.ideas,
+    ranked,
     excludeIdeas,
     dislikedTitles,
   ).slice(0, EXPAND_BATCH_SIZE);
