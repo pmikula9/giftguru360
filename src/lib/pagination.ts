@@ -7,9 +7,10 @@ export const PAGE_SIZE = 8;
 
 /**
  * How many ideas a search should aim to return in one response
- * (enough for several PAGE_SIZE pages of browsing).
+ * (enough for a couple PAGE_SIZE pages; Load more / expand fills the rest).
+ * Kept modest so invent finishes reliably instead of timing out into failure.
  */
-export const RESULT_POOL_SIZE = 30;
+export const RESULT_POOL_SIZE = 16;
 
 /**
  * How many extra ideas to generate when the shopper hits Next / Load more

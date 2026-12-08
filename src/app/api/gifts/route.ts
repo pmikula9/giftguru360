@@ -70,14 +70,20 @@ export async function POST(request: Request) {
       likedTitles?: unknown;
       personId?: unknown;
       sessionFeedback?: unknown;
+      allowSampleFallback?: unknown;
     };
     const query = typeof body.query === "string" ? body.query : "";
     const forceResults = body.forceResults === true;
     const expand = body.expand === true;
+    const allowSampleFallback = body.allowSampleFallback === true;
     const similarTo = parseSimilarTo(body.similarTo);
     const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
     const personId = trimField(body.personId, 80);
-    const sessionFeedback = normalizeSessionSignals(body.sessionFeedback);
+    // With a linked person, ignore client session thumbs so Person A's votes
+    // never steer Person B (DB taste memory for that personId is enough).
+    const sessionFeedback = personId
+      ? []
+      : normalizeSessionSignals(body.sessionFeedback);
 
     if (!similarTo && !query.trim()) {
       return jsonPrivate(
@@ -120,6 +126,7 @@ export async function POST(request: Request) {
       dislikedTitles,
       likedTitles,
       tasteMemory,
+      allowSampleFallback,
     });
 
     return jsonPrivate({

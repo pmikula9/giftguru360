@@ -51,7 +51,11 @@ export type GiftResultIdea = {
   primaryAngle?: string | null;
 };
 
-export type GiftSearchStatus = "results" | "needs_clarification";
+export type GiftSearchStatus =
+  | "results"
+  | "needs_clarification"
+  /** AI missing/failed — do not silently recycle the starter catalog. */
+  | "unavailable";
 
 export type SimilarGiftSeed = {
   id?: string;
@@ -67,7 +71,7 @@ export type SimilarGiftSeed = {
 };
 
 export type GiftSearchResult = {
-  /** Whether we returned gift ideas or need more detail first. */
+  /** Whether we returned gift ideas, need more detail, or AI is unavailable. */
   status: GiftSearchStatus;
   ideas: GiftResultIdea[];
   parsed: ParsedGiftQuery;
@@ -92,6 +96,15 @@ export type GiftSearchResult = {
    * (saved person + optional same-session votes).
    */
   feedbackByTitle?: Record<string, "up" | "down">;
+  /**
+   * Why AI results are unavailable (missing key, empty response, timeout, etc.).
+   * Only set when status is "unavailable".
+   */
+  unavailableReason?:
+    | "missing_key"
+    | "ai_error"
+    | "ai_empty"
+    | "ai_timeout";
 };
 
 /** Compact thumbs memory passed into prompts + ranking. */
@@ -127,6 +140,12 @@ export type GiftSearchOptions = {
    * Steers Grok prompts and light ranking; Find similar respects strong dislikes.
    */
   tasteMemory?: TasteMemorySignal[];
+  /**
+   * Opt-in only: allow the finite starter catalog when AI is missing/fails.
+   * Default false so different people never get the same recycled list as the
+   * primary “successful” search.
+   */
+  allowSampleFallback?: boolean;
 };
 
 export type GiftSearchProvider = {

@@ -75,7 +75,8 @@ export function GiftSearch() {
   const inputId = useId();
   const detailsId = useId();
   const searchParams = useSearchParams();
-  const profileSearchStarted = useRef(false);
+  /** Last People → Find gifts URL key (`person::q`) so switches re-search. */
+  const profileSearchKeyRef = useRef<string | null>(null);
   const [query, setQuery] = useState("");
   const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
@@ -97,6 +98,8 @@ export function GiftSearch() {
   );
   const [sessionSignals, setSessionSignals] = useState<TasteMemorySignal[]>([]);
   const [feedbackBusyKey, setFeedbackBusyKey] = useState<string | null>(null);
+  /** True only after the shopper explicitly chooses the starter catalog. */
+  const [usingSampleFallback, setUsingSampleFallback] = useState(false);
 
   const sessionSignalsRef = useRef(sessionSignals);
   sessionSignalsRef.current = sessionSignals;
@@ -110,12 +113,21 @@ export function GiftSearch() {
     .filter((s) => s.vote === "down")
     .map((s) => s.title);
 
+  function clearTasteUiForPersonSwitch() {
+    setVoteByTitle({});
+    setSessionSignals([]);
+    sessionSignalsRef.current = [];
+  }
+
   async function runSearch(
     nextQuery: string,
     options?: {
       forceResults?: boolean;
       similarTo?: GiftResultIdea;
       personId?: string;
+      allowSampleFallback?: boolean;
+      /** Replace session thumbs when switching to a different saved person. */
+      resetTasteMemory?: boolean;
     },
   ) {
     const trimmed = nextQuery.trim();
@@ -133,6 +145,16 @@ export function GiftSearch() {
       return;
     }
 
+    if (options?.resetTasteMemory) {
+      clearTasteUiForPersonSwitch();
+    } else if (
+      linkedPersonId &&
+      preferredPersonIdRef.current &&
+      linkedPersonId !== preferredPersonIdRef.current
+    ) {
+      clearTasteUiForPersonSwitch();
+    }
+
     setLoading(true);
     setExpanding(false);
     if (similarTo) {
@@ -143,6 +165,8 @@ export function GiftSearch() {
     }
     setError(null);
     setCanExpandMore(true);
+    const sampleOptIn = options?.allowSampleFallback === true;
+    setUsingSampleFallback(sampleOptIn);
 
     try {
       const response = await fetch("/api/gifts", {
@@ -151,6 +175,7 @@ export function GiftSearch() {
         body: JSON.stringify({
           query: trimmed || similarTo?.name || "",
           forceResults: options?.forceResults === true,
+          allowSampleFallback: sampleOptIn,
           personId: linkedPersonId || undefined,
           sessionFeedback: linkedPersonId
             ? undefined
@@ -185,24 +210,54 @@ export function GiftSearch() {
 
       setResult(data);
       setPage(1);
-      setCanExpandMore(data.moreAvailable !== false);
+      if (data.status === "results" && data.provider === "sample") {
+        setUsingSampleFallback(true);
+      } else if (data.status === "results" && data.provider === "ai") {
+        setUsingSampleFallback(false);
+      }
+      setCanExpandMore(
+        data.status === "results" && data.moreAvailable !== false,
+      );
+      if (data.status === "unavailable") {
+        setCanExpandMore(false);
+      }
       if (data.feedbackByTitle) {
-        setVoteByTitle((prev) => ({ ...prev, ...data.feedbackByTitle }));
-        // Keep expand liked/disliked titles in sync with remembered votes.
-        if (data.status === "results" && data.ideas?.length) {
-          setSessionSignals((prev) => {
-            const byKey = new Map(
-              prev.map((s) => [s.titleKey || feedbackTitleKey(s.title), s]),
-            );
+        // For a linked person, replace (don't merge) so prior person thumbs
+        // never linger in the UI / expand likedTitles.
+        if (linkedPersonId) {
+          setVoteByTitle({ ...data.feedbackByTitle });
+          if (data.status === "results" && data.ideas?.length) {
+            const nextSignals: TasteMemorySignal[] = [];
             for (const idea of data.ideas) {
               const key = feedbackTitleKey(idea.name);
               const vote = data.feedbackByTitle?.[key];
               if (!vote || !key) continue;
-              byKey.set(key, signalFromCard(idea, vote));
+              nextSignals.push(signalFromCard(idea, vote));
             }
-            return Array.from(byKey.values()).slice(-40);
-          });
+            setSessionSignals(nextSignals.slice(-40));
+          } else {
+            setSessionSignals([]);
+          }
+        } else {
+          setVoteByTitle((prev) => ({ ...prev, ...data.feedbackByTitle }));
+          if (data.status === "results" && data.ideas?.length) {
+            setSessionSignals((prev) => {
+              const byKey = new Map(
+                prev.map((s) => [s.titleKey || feedbackTitleKey(s.title), s]),
+              );
+              for (const idea of data.ideas) {
+                const key = feedbackTitleKey(idea.name);
+                const vote = data.feedbackByTitle?.[key];
+                if (!vote || !key) continue;
+                byKey.set(key, signalFromCard(idea, vote));
+              }
+              return Array.from(byKey.values()).slice(-40);
+            });
+          }
         }
+      } else if (linkedPersonId && options?.resetTasteMemory) {
+        setVoteByTitle({});
+        setSessionSignals([]);
       }
       if (data.status === "needs_clarification") {
         setBaseQuery(trimmed);
@@ -231,19 +286,26 @@ export function GiftSearch() {
   const runSearchRef = useRef(runSearch);
   runSearchRef.current = runSearch;
 
-  // Landing from People → “Find gifts”: seed the box and search once.
+  // Landing from People → “Find gifts”: seed the box and search whenever
+  // q/person in the URL changes (so switching people never reuses old results).
   useEffect(() => {
-    if (profileSearchStarted.current) return;
     const q = searchParams.get("q")?.trim() ?? "";
     if (!q) return;
-    profileSearchStarted.current = true;
     const person = searchParams.get("person")?.trim() ?? "";
+    const searchKey = `${person}::${q}`;
+    if (profileSearchKeyRef.current === searchKey) return;
+    profileSearchKeyRef.current = searchKey;
     setQuery(q);
     if (person) {
       setPreferredPersonId(person);
       preferredPersonIdRef.current = person;
+      void runSearchRef.current(q, {
+        personId: person,
+        resetTasteMemory: true,
+      });
+      return;
     }
-    void runSearchRef.current(q, person ? { personId: person } : undefined);
+    void runSearchRef.current(q);
   }, [searchParams]);
 
   function findSimilar(idea: GiftResultIdea) {
@@ -279,6 +341,7 @@ export function GiftSearch() {
           query: searchQuery || seed?.name || result.similarTo?.name || "",
           expand: true,
           forceResults: true,
+          allowSampleFallback: usingSampleFallback,
           excludeIdeas,
           dislikedTitles,
           likedTitles,
@@ -317,9 +380,14 @@ export function GiftSearch() {
       }
 
       if (data.status !== "results") {
-        // Expand must never flip back to clarifying — treat as exhausted.
+        // Expand must never flip back to clarifying / unavailable recycle.
         setCanExpandMore(false);
-        setError("Couldn’t find more ideas without more detail — try refining your search.");
+        setError(
+          data.status === "unavailable"
+            ? data.note ||
+                "Couldn’t invent more personalized ideas right now — try again in a moment."
+            : "Couldn’t find more ideas without more detail — try refining your search.",
+        );
         return;
       }
 
@@ -442,9 +510,13 @@ export function GiftSearch() {
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    // Fresh typed search without a linked person — keep session thumbs for
-    // same-session steering, but clear the preferred person link.
+    // Fresh typed search without a linked person — clear person link and prior
+    // person thumbs so they don't steer a new free-text search.
+    if (preferredPersonIdRef.current) {
+      clearTasteUiForPersonSwitch();
+    }
     setPreferredPersonId("");
+    preferredPersonIdRef.current = "";
     void runSearch(query);
   }
 
@@ -463,6 +535,7 @@ export function GiftSearch() {
     result?.status === "needs_clarification" &&
     Array.isArray(result.clarifyingQuestions) &&
     result.clarifyingQuestions.length > 0;
+  const unavailable = result?.status === "unavailable";
 
   const totalIdeas = result?.status === "results" ? result.ideas.length : 0;
   const totalPages = Math.max(1, Math.ceil(totalIdeas / PAGE_SIZE));
@@ -622,7 +695,49 @@ export function GiftSearch() {
           aria-live="polite"
         >
           <div className="mx-auto max-w-5xl">
-            {clarifying ? (
+            {unavailable ? (
+              <div className="fade max-w-2xl">
+                <p className="text-sm tracking-[0.16em] text-champagne uppercase">
+                  Personalized ideas unavailable
+                </p>
+                <h2 className="mt-2 font-[family-name:var(--font-fraunces)] text-3xl text-foam sm:text-4xl">
+                  We couldn’t invent gifts for this person just now
+                </h2>
+                <p className="mt-4 text-base leading-relaxed text-text-muted">
+                  {result.note ||
+                    "Retry for AI ideas tailored to your details. We won’t quietly show the same starter catalog for every person."}
+                </p>
+                <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="cta-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-base"
+                    onClick={() => {
+                      void runSearch(baseQuery || query, {
+                        forceResults: true,
+                        personId: preferredPersonId || undefined,
+                      });
+                    }}
+                  >
+                    {loading ? "Trying again…" : "Retry personalized ideas"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="text-left text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
+                    onClick={() => {
+                      void runSearch(baseQuery || query, {
+                        forceResults: true,
+                        allowSampleFallback: true,
+                        personId: preferredPersonId || undefined,
+                      });
+                    }}
+                  >
+                    Show starter list instead (same for everyone)
+                  </button>
+                </div>
+              </div>
+            ) : clarifying ? (
               <div className="fade max-w-2xl">
                 <p className="text-sm tracking-[0.16em] text-champagne uppercase">
                   A little more detail
@@ -724,7 +839,7 @@ export function GiftSearch() {
                         ? "Nearby alternatives from GiftGuru360’s starter gift list — not the same item."
                         : "Nearby alternatives from your AI helper — not the same item."
                       : result.provider === "sample"
-                        ? "Picked from GiftGuru360’s starter gift list."
+                        ? "Starter gift list (you chose this fallback — same small set for everyone, not AI-tailored)."
                         : "Picked with your connected AI helper."}{" "}
                     {preferredPersonId
                       ? "Thumbs remember for this person."
