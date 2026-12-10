@@ -1,0 +1,367 @@
+/**
+ * Search-first gift sourcing (GIFTGURU1-style):
+ * Grok Responses + web_search → keep only URLs that appear in search sources
+ * AND pass PDP heuristics. Does not invent Buy links.
+ *
+ * Works without shopping API keys. Soft-fails to [] so invent can fill gaps.
+ */
+
+import { resolveBuyLink } from "./buy-links";
+import { formatTasteMemoryForPrompt } from "./feedback-signals";
+import { sanitizeImageUrl } from "./image-urls";
+import { RESULT_POOL_SIZE } from "./pagination";
+import type { PersonalizationBrief } from "./personalize";
+import { formatBriefForPrompt } from "./personalize";
+import {
+  isProductPage,
+  urlInSearchSources,
+  urlKey,
+} from "./product-pages";
+import { normalizeGiftTitle } from "./similar";
+import type {
+  GiftResultIdea,
+  ParsedGiftQuery,
+  TasteMemorySignal,
+} from "./types";
+
+/**
+ * Practical ceiling so search + invent gaps still fit the route budget
+ * (route maxDuration = 120). Prefer a solid first page of PDPs over a long hunt.
+ */
+const SEARCH_TIMEOUT_MS = 55_000;
+
+/** How many shoppable hits to aim for from web_search (invent fills the rest). */
+const SEARCH_TARGET_COUNT = 10;
+
+type SearchGiftRaw = {
+  name?: string;
+  whyItFits?: string;
+  priceApprox?: number;
+  category?: string;
+  matchScore?: number;
+  url?: string;
+  storeName?: string;
+  imageUrl?: string;
+  primaryAngle?: string;
+};
+
+type ResponsesPayload = {
+  output_text?: unknown;
+  output?: Array<{
+    type?: string;
+    content?: Array<{
+      type?: string;
+      text?: string;
+      annotations?: Array<{ type?: string; url?: string }>;
+    }>;
+    action?: {
+      sources?: Array<{ type?: string; url?: string }>;
+      type?: string;
+    };
+    sources?: Array<{ type?: string; url?: string }>;
+  }>;
+};
+
+function applyAmazonAssociateTag(url: string): string {
+  const tag = (process.env.GIFTGURU_AMAZON_ASSOCIATE_TAG || "").trim();
+  if (!tag) return url;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    if (host !== "amazon.com" && !host.endsWith(".amazon.com")) return url;
+    if (!parsed.searchParams.has("tag")) parsed.searchParams.set("tag", tag);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+function extractResponseText(data: ResponsesPayload): string {
+  if (typeof data.output_text === "string" && data.output_text.trim()) {
+    return data.output_text;
+  }
+  const chunks: string[] = [];
+  for (const item of data.output || []) {
+    if (item.type !== "message") continue;
+    for (const part of item.content || []) {
+      if (
+        (part.type === "output_text" || part.type === "text") &&
+        typeof part.text === "string"
+      ) {
+        chunks.push(part.text);
+      }
+    }
+  }
+  return chunks.join("\n").trim();
+}
+
+function parseGiftJson(text: string): { gifts?: SearchGiftRaw[]; ideas?: SearchGiftRaw[] } | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed) as { gifts?: SearchGiftRaw[]; ideas?: SearchGiftRaw[] };
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1)) as {
+          gifts?: SearchGiftRaw[];
+          ideas?: SearchGiftRaw[];
+        };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+/** Collect every URL the web_search tool reported as a source. */
+export function collectSearchSourceKeys(data: ResponsesPayload): Set<string> {
+  const keys = new Set<string>();
+
+  const add = (raw: unknown) => {
+    if (typeof raw !== "string" || !raw.trim()) return;
+    const key = urlKey(raw);
+    if (key) keys.add(key);
+  };
+
+  for (const item of data.output || []) {
+    for (const source of item.action?.sources || []) add(source.url);
+    for (const source of item.sources || []) add(source.url);
+    for (const part of item.content || []) {
+      for (const ann of part.annotations || []) add(ann.url);
+    }
+  }
+
+  return keys;
+}
+
+function titleNearMatch(a: string, b: string): boolean {
+  const na = normalizeGiftTitle(a);
+  const nb = normalizeGiftTitle(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.includes(nb) || nb.includes(na)) return true;
+  const ta = new Set(na.split(" ").filter((t) => t.length > 2));
+  const tb = nb.split(" ").filter((t) => t.length > 2);
+  if (ta.size < 2 || tb.length < 2) return false;
+  const shared = tb.filter((t) => ta.has(t)).length;
+  return shared / Math.min(ta.size, tb.length) >= 0.8;
+}
+
+/**
+ * Keep only gifts whose Buy URL is in web_search sources and looks like a PDP.
+ */
+export function keepSearchShopGifts(
+  rawGifts: SearchGiftRaw[],
+  allowedSourceKeys: Set<string>,
+  options?: {
+    poolSize?: number;
+    avoidTitles?: string[];
+  },
+): GiftResultIdea[] {
+  const poolSize = options?.poolSize ?? RESULT_POOL_SIZE;
+  const avoidTitles = options?.avoidTitles ?? [];
+  const seenKeys = new Set<string>();
+  const out: GiftResultIdea[] = [];
+
+  for (const [index, gift] of rawGifts.entries()) {
+    if (out.length >= poolSize) break;
+    const name = (gift.name || "").trim();
+    if (!name || name.length > 180) continue;
+
+    if (avoidTitles.some((title) => titleNearMatch(name, title))) continue;
+
+    const buy = resolveBuyLink({
+      name,
+      url: gift.url ? applyAmazonAssociateTag(String(gift.url)) : undefined,
+      storeName: gift.storeName,
+    });
+    if (!buy) continue;
+    if (!isProductPage(buy.url)) continue;
+    if (!urlInSearchSources(buy.url, allowedSourceKeys)) continue;
+
+    const key = urlKey(buy.url);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    const idSeed = key.replace(/[^a-z0-9]+/gi, "").slice(0, 16) || String(index);
+    out.push({
+      id: `web-${idSeed}`,
+      name: name.slice(0, 140),
+      whyItFits:
+        (typeof gift.whyItFits === "string" && gift.whyItFits.trim()) ||
+        `Found a real product page that fits this gift request.`,
+      priceApprox: Number(gift.priceApprox) > 0 ? Number(gift.priceApprox) : 0,
+      category: (gift.category || "Gift").slice(0, 80),
+      matchScore: Number(gift.matchScore) > 0 ? Number(gift.matchScore) : 88 - index,
+      url: buy.url,
+      storeName: buy.storeName,
+      // Prefer empty images over invented ones; accept only sanitized HTTPS.
+      imageUrl: sanitizeImageUrl(gift.imageUrl) || null,
+      primaryAngle:
+        typeof gift.primaryAngle === "string" && gift.primaryAngle.trim()
+          ? gift.primaryAngle.trim().slice(0, 80)
+          : null,
+    });
+  }
+
+  return out;
+}
+
+function buildSearchInstructions(targetCount: number): string {
+  return [
+    "You find real, buyable gift product pages for a shopper note.",
+    "You MUST call web_search before answering. Do not invent products or URLs.",
+    "Copy Buy URLs exactly from web_search results — never guess or fabricate links.",
+    "Search queries should target product pages (e.g. include amazon.com/dp brand + product type), not gift-guide roundups.",
+    "Only return product-detail pages (PDPs): Amazon /dp/ or /gp/product/, Walmart /ip/, Target /p/, Best Buy product pages, Nordstrom /s/slug/id.",
+    "Never return gift guides, blog roundups, category pages, or search-results URLs (/s?k=, /search, etc.).",
+    `Return JSON only: {"gifts":[{"name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"primaryAngle":"taste-or-angle","url":"https://...","storeName":"Amazon","imageUrl":""}]}`,
+    `Aim for about ${targetCount} distinct gifts that match the person, occasion, budget, and tastes.`,
+    "imageUrl may be \"\" — photos are optional.",
+    "whyItFits must cite concrete details from the shopper note (who / occasion / budget / tastes).",
+    "Do not repeat the same product or the same URL.",
+  ].join("\n");
+}
+
+function buildSearchInput(
+  query: string,
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+  tasteMemory: TasteMemorySignal[] | undefined,
+  avoidTitles: string[],
+): string {
+  const lines = [
+    `Shopper note: ${query}`,
+    `Parsed hints: ${JSON.stringify(parsed)}`,
+    formatBriefForPrompt(brief),
+    "Search major retailers for real product pages that fit this note.",
+    "Prefer Amazon, Walmart, Target, Nordstrom, Best Buy, Etsy when they have a clear PDP.",
+  ];
+  if (avoidTitles.length) {
+    lines.push(
+      `Avoid these already-seen titles (and near-clones): ${JSON.stringify(avoidTitles.slice(0, 40))}`,
+    );
+  }
+  const taste = formatTasteMemoryForPrompt(tasteMemory ?? []);
+  if (taste) lines.push(taste);
+  lines.push("Call web_search, then return JSON gifts whose urls came from those search sources.");
+  return lines.join("\n");
+}
+
+export type SearchShopProductsOptions = {
+  query: string;
+  parsed: ParsedGiftQuery;
+  brief: PersonalizationBrief;
+  tasteMemory?: TasteMemorySignal[];
+  targetCount?: number;
+  avoidTitles?: string[];
+};
+
+/**
+ * Search the web for shoppable gift PDPs. Returns [] on missing key / error /
+ * empty keep-set so callers can invent concrete fill-ins for gaps.
+ */
+export async function searchShopProducts(
+  options: SearchShopProductsOptions,
+): Promise<GiftResultIdea[]> {
+  const apiKey = process.env.GIFTGURU_AI_API_KEY;
+  if (!apiKey) return [];
+
+  const targetCount = Math.max(
+    4,
+    Math.min(options.targetCount ?? SEARCH_TARGET_COUNT, RESULT_POOL_SIZE),
+  );
+  const baseUrl = (process.env.GIFTGURU_AI_BASE_URL || "https://api.x.ai/v1").replace(
+    /\/$/,
+    "",
+  );
+  const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
+
+  // Keep search reasoning low for latency (high invent effort is unrelated).
+  const body = {
+    model,
+    temperature: 0.2,
+    max_output_tokens: 2800,
+    reasoning: { effort: "low" },
+    tools: [
+      {
+        type: "web_search",
+        // Narrow retailers so tool turns stay shorter; PDP keep-gate still applies.
+        // xAI allows at most 5 domains per web_search call.
+        filters: {
+          allowed_domains: [
+            "amazon.com",
+            "walmart.com",
+            "target.com",
+            "nordstrom.com",
+            "bestbuy.com",
+          ],
+        },
+      },
+    ],
+    // Match the verify-products Responses shape that already works in this app.
+    input: [
+      {
+        role: "user",
+        content: [
+          buildSearchInstructions(targetCount),
+          buildSearchInput(
+            options.query,
+            options.parsed,
+            options.brief,
+            options.tasteMemory,
+            options.avoidTitles ?? [],
+          ),
+        ].join("\n\n"),
+      },
+    ],
+  };
+
+  try {
+    const response = await fetch(`${baseUrl}/responses`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      console.error("Search-first gift lookup failed", response.status);
+      return [];
+    }
+
+    const data = (await response.json()) as ResponsesPayload;
+    const sourceKeys = collectSearchSourceKeys(data);
+    if (!sourceKeys.size) {
+      console.warn("Search-first: no web_search sources — dropping model URLs");
+      // Soft open: if the model returned PDP-shaped URLs but sources were
+      // missing from the payload shape, still reject (invent fills gaps).
+      return [];
+    }
+
+    const parsedJson = parseGiftJson(extractResponseText(data));
+    const rawGifts = [
+      ...(Array.isArray(parsedJson?.gifts) ? parsedJson!.gifts! : []),
+      ...(Array.isArray(parsedJson?.ideas) ? parsedJson!.ideas! : []),
+    ].filter((g) => g && typeof g === "object");
+
+    const kept = keepSearchShopGifts(rawGifts, sourceKeys, {
+      poolSize: targetCount,
+      avoidTitles: options.avoidTitles,
+    });
+    console.info(
+      `Search-first kept ${kept.length}/${rawGifts.length} PDPs from ${sourceKeys.size} sources`,
+    );
+    return kept;
+  } catch (error) {
+    console.error("Search-first gift lookup error", error);
+    return [];
+  }
+}

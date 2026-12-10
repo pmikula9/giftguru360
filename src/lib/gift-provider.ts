@@ -10,7 +10,7 @@ import {
   titleMatchesAny,
 } from "./expand-ideas";
 import { matchSampleCatalog, matchSimilarSampleCatalog } from "./match-gifts";
-import { EXPAND_BATCH_SIZE, RESULT_POOL_SIZE } from "./pagination";
+import { EXPAND_BATCH_SIZE, PAGE_SIZE, RESULT_POOL_SIZE } from "./pagination";
 import { parseGiftQuery } from "./parse-query";
 import {
   applyTasteMemoryRanking,
@@ -22,6 +22,7 @@ import {
   shapeIdeasForQuery,
   type PersonalizationBrief,
 } from "./personalize";
+import { searchShopProducts } from "./search-products";
 import {
   buildSimilarSeedBrief,
   filterOutSeedMatches,
@@ -50,26 +51,17 @@ import { verifyFirstPageProducts } from "./verify-products";
 /**
  * Pluggable gift search.
  *
- * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. The AI invents unique gift
- * ideas from the shopper’s inputs — no fixed catalog allowlist. The starter
- * catalog is NEVER the silent primary path: when AI is missing or fails we
- * return status "unavailable" so the UI can surface the failure. Sample
- * ranking is opt-in only (`allowSampleFallback`) after the shopper chooses it.
- * Ideas always stay in AI results even when Buy/PDP or image is missing; Buy
- * hides only when there is no validated PDP (never search URLs); photos are
- * nice-to-have and never required to keep a card. “Find similar” seeds from
- * the idea’s title / whyItFits / category / price band — a product page or
- * image is not required — skips clarification, and excludes the seed by
- * title/id/product. Both paths can return clarifying questions when the
- * request is too generic.
+ * Prefer Grok (xAI) when GIFTGURU_AI_API_KEY is set. Primary results are
+ * search-first: Grok Responses + web_search keeps only source∩PDP Buy links,
+ * then invent fills remaining slots with concrete no-Buy ideas when needed.
+ * Clarifying questions, taste memory, Find similar (same genre), and expand
+ * stay in place. The starter catalog is NEVER the silent primary path.
  *
- * Hybrid invent→verify (first page): after invent + shape, look up exact PDPs
- * for the first ~8 ideas (shopping API when keyed, else Grok web_search).
- * Attach Buy + image only on strict title match — never remap to a wrong SKU.
+ * Ideas always stay even when Buy/PDP or image is missing; Buy hides only
+ * when there is no validated PDP (never search URLs). Photos are nice-to-have.
+ * Find similar seeds from title / whyItFits / category / price — skips
+ * clarification. Expand invents another bounded batch.
  *
- * Rich multi-taste requests use Option C: one focused Grok pass per angle
- * (parallel), then merge + existing diversity ranking. Thin / single-angle
- * requests stay on the single-call path. Find similar stays single-seed.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
  * Override reasoning depth with GIFTGURU_AI_REASONING_EFFORT (default: low).
  */
@@ -172,7 +164,7 @@ async function withFirstPageVerify(
   result: GiftSearchResult,
 ): Promise<GiftSearchResult> {
   if (result.status !== "results" || !result.ideas.length) return result;
-  // Expand / Find similar stay invent-only for this pilot.
+  // Expand / Find similar stay invent-only (search-first is for primary results).
   if (result.expanded || result.similarTo) return result;
   try {
     const ideas = await verifyFirstPageProducts(result.ideas);
@@ -181,6 +173,39 @@ async function withFirstPageVerify(
     console.error("First-page PDP verify error", error);
     return result;
   }
+}
+
+/** Merge search PDPs first, then invent fill-ins; prefer unique titles/URLs. */
+function mergeSearchAndInvent(
+  searched: GiftResultIdea[],
+  invented: GiftResultIdea[],
+  poolSize: number = RESULT_POOL_SIZE,
+): GiftResultIdea[] {
+  const out: GiftResultIdea[] = [];
+  const seenTitles = new Set<string>();
+  const seenUrls = new Set<string>();
+
+  const push = (idea: GiftResultIdea) => {
+    if (out.length >= poolSize) return;
+    const titleKey = normalizeGiftTitle(idea.name);
+    if (titleKey && seenTitles.has(titleKey)) return;
+    if (idea.url) {
+      const urlNorm = idea.url.split("?")[0].toLowerCase();
+      if (seenUrls.has(urlNorm)) return;
+      seenUrls.add(urlNorm);
+    }
+    if (titleKey) seenTitles.add(titleKey);
+    // Ensure invent fill-ins don't collide with web-* ids.
+    let id = idea.id;
+    if (out.some((existing) => existing.id === id)) {
+      id = `idea-${out.length}-${titleKey.slice(0, 24) || out.length}`;
+    }
+    out.push({ ...idea, id });
+  };
+
+  for (const idea of searched) push(idea);
+  for (const idea of invented) push(idea);
+  return out;
 }
 
 type AiPayload = {
@@ -395,6 +420,7 @@ async function callGrokChatOnce(
   config: GrokChatConfig,
   system: string,
   user: string,
+  timeoutMs: number = GROK_CHAT_TIMEOUT_MS,
 ): Promise<AiPayload | null> {
   const response = await fetch(`${config.baseUrl}/chat/completions`, {
     method: "POST",
@@ -415,7 +441,7 @@ async function callGrokChatOnce(
         { role: "user", content: user },
       ],
     }),
-    signal: AbortSignal.timeout(GROK_CHAT_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
@@ -436,14 +462,15 @@ async function callGrokChat(
   config: GrokChatConfig,
   system: string,
   user: string,
+  timeoutMs: number = GROK_CHAT_TIMEOUT_MS,
 ): Promise<AiPayload | null> {
   try {
-    return await callGrokChatOnce(config, system, user);
+    return await callGrokChatOnce(config, system, user, timeoutMs);
   } catch (error) {
     // One retry on rate limit — common when multi-angle fires parallel calls.
     if (error instanceof GrokHttpError && error.status === 429) {
       await new Promise((resolve) => setTimeout(resolve, 1200));
-      return await callGrokChatOnce(config, system, user);
+      return await callGrokChatOnce(config, system, user, timeoutMs);
     }
     throw error;
   }
@@ -692,6 +719,77 @@ async function searchMultiAngleWithAi(
   return settled.flat();
 }
 
+/** Keep invent headroom after a possibly long web_search (route ~120s). */
+const GAP_INVENT_TIMEOUT_MS = 40_000;
+
+/**
+ * Invent concrete fill-in ideas when search-first left gaps (no Buy required).
+ * Always force results — clarifying already happened (or forceResults).
+ */
+async function inventGapIdeas(
+  apiKey: string,
+  query: string,
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+  gapCount: number,
+  tasteMemory: TasteMemorySignal[],
+  excludeTitles: string[],
+): Promise<GiftResultIdea[]> {
+  if (gapCount <= 0) return [];
+
+  const shapeOpts = { tasteMemory, forSimilar: false };
+  const multiAngles = selectMultiPassAngles(parsed, brief);
+  // Multi-angle only when we still need a substantial fill and have 2+ tastes.
+  // Skip multi-angle when the gap is the whole pool after a search miss — one
+  // call is faster and still lands concrete ideas.
+  const useMultiAngle =
+    gapCount >= PAGE_SIZE &&
+    gapCount < RESULT_POOL_SIZE &&
+    multiAngles.length >= 2;
+
+  if (useMultiAngle) {
+    const config = resolveGrokConfig(apiKey, 0.7, 2800);
+    const merged = await searchMultiAngleWithAi(
+      config,
+      query,
+      parsed,
+      brief,
+      multiAngles,
+      tasteMemory,
+    );
+    if (merged.length) {
+      const mapped = shapeIdeasForQuery(mapIdeas(merged), parsed, shapeOpts);
+      return mapped
+        .filter((idea) => !titleMatchesAny(idea.name, excludeTitles))
+        .slice(0, gapCount);
+    }
+  }
+
+  const config = resolveGrokConfig(apiKey, 0.72, Math.min(4000, 1000 + gapCount * 160));
+  const system = [
+    buildPrimarySystemPrompt(true),
+    `GAP FILL: return about ${gapCount} NEW concrete gift ideas (not a huge dump).`,
+    "These fill slots after real product-page search. Prefer ideas that still fit when no Buy URL is known — write concrete no-PDP descriptions.",
+    "Do not ask clarifying questions. Leave clarifyingQuestions empty.",
+  ].join("\n");
+  const user = [
+    buildPrimaryUserPrompt(query, parsed, brief, true, tasteMemory),
+    excludeTitles.length
+      ? `Already have these titles from search (do not repeat or near-duplicate): ${JSON.stringify(excludeTitles)}`
+      : "",
+    `Return about ${gapCount} ideas.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const json = await callGrokChat(config, system, user, GAP_INVENT_TIMEOUT_MS);
+  const rawIdeas = ideasFromPayload(json);
+  if (!rawIdeas.length) return [];
+  return shapeIdeasForQuery(mapIdeas(rawIdeas, gapCount + 4), parsed, shapeOpts)
+    .filter((idea) => !titleMatchesAny(idea.name, excludeTitles))
+    .slice(0, gapCount);
+}
+
 async function expandWithAi(
   query: string,
   options: GiftSearchOptions,
@@ -844,77 +942,161 @@ async function searchWithAi(
       };
     }
 
-    const multiAngles = selectMultiPassAngles(parsed, brief);
-    const useMultiAngle =
-      multiAngles.length >= 2 &&
-      (forceResults || isQuerySpecificEnough(parsed));
+    // Thin briefs still use invent-with-clarify (no web_search waste).
+    // Search-first runs once the brief is rich enough (or forceResults).
+    const readyForSearch = forceResults || isQuerySpecificEnough(parsed);
 
-    if (useMultiAngle) {
-      const config = resolveGrokConfig(apiKey, 0.7, 2800);
-      const merged = await searchMultiAngleWithAi(
+    if (!readyForSearch) {
+      const config = resolveGrokConfig(apiKey, 0.72, 5000);
+      const json = await callGrokChat(
         config,
-        query,
-        parsed,
-        brief,
-        multiAngles,
-        tasteMemory,
+        buildPrimarySystemPrompt(false),
+        buildPrimaryUserPrompt(query, parsed, brief, false, tasteMemory),
       );
-      if (merged.length > 0) {
-        const ideas = shapeIdeasForQuery(mapIdeas(merged), parsed, shapeOpts);
-        if (ideas.length) {
-          return {
-            type: "ok",
-            result: await withFirstPageVerify({
-              status: "results",
-              ideas,
-              parsed,
-              provider: "ai",
-              moreAvailable: true,
-            }),
-          };
-        }
+      if (!json) return { type: "fail", reason: "ai_empty" };
+
+      const questions = normalizeQuestions(json.clarifyingQuestions);
+      const wantsClarify =
+        json.status === "needs_clarification" ||
+        (questions.length >= 2 &&
+          (!Array.isArray(json.ideas) || json.ideas.length === 0));
+
+      if (wantsClarify) {
+        const prompts =
+          questions.length >= 2 ? questions : buildClarifyingQuestions(parsed);
+        return {
+          type: "ok",
+          result: {
+            status: "needs_clarification",
+            ideas: [],
+            parsed,
+            provider: "ai",
+            clarifyingQuestions: prompts.slice(0, 4),
+            note: clarificationNote(parsed),
+          },
+        };
       }
-      // If every angle call failed or mapped empty, fall through to single-pass.
-    }
 
-    const config = resolveGrokConfig(apiKey, 0.72, 5000);
-    const json = await callGrokChat(
-      config,
-      buildPrimarySystemPrompt(forceResults),
-      buildPrimaryUserPrompt(query, parsed, brief, forceResults, tasteMemory),
-    );
-    if (!json) return { type: "fail", reason: "ai_empty" };
-
-    const questions = normalizeQuestions(json.clarifyingQuestions);
-    const wantsClarify =
-      !forceResults &&
-      (json.status === "needs_clarification" ||
-        (questions.length >= 2 && (!Array.isArray(json.ideas) || json.ideas.length === 0)));
-
-    if (wantsClarify) {
-      const prompts =
-        questions.length >= 2 ? questions : buildClarifyingQuestions(parsed);
+      // Model chose to invent despite a thin brief — still prefer search when
+      // it returned ideas; otherwise map invent and verify.
+      const rawIdeas = ideasFromPayload(json);
+      if (!rawIdeas.length) return { type: "fail", reason: "ai_empty" };
+      const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed, shapeOpts);
       return {
         type: "ok",
-        result: {
-          status: "needs_clarification",
-          ideas: [],
+        result: await withFirstPageVerify({
+          status: "results",
+          ideas,
           parsed,
           provider: "ai",
-          clarifyingQuestions: prompts.slice(0, 4),
-          note: clarificationNote(parsed),
-        },
+          moreAvailable: true,
+        }),
       };
     }
 
-    const rawIdeas = ideasFromPayload(json);
-    if (!rawIdeas.length) {
-      // AI returned neither usable ideas nor questions — honest failure.
+    // --- Search-first primary path ---
+    // 1) Real PDPs from web_search (source∩PDP keep gate)
+    // 2) Invent concrete fill-ins only for remaining slots
+    // 3) Verify leftover first-page invent ideas when still missing Buy
+    let searched: GiftResultIdea[] = [];
+    try {
+      searched = await searchShopProducts({
+        query,
+        parsed,
+        brief,
+        tasteMemory,
+        // Aim for a shoppable first page (+ a couple); invent fills to pool size.
+        targetCount: Math.min(RESULT_POOL_SIZE, PAGE_SIZE + 2),
+      });
+    } catch (error) {
+      console.error("Search-first primary error", error);
+      searched = [];
+    }
+
+    // Search miss / empty keep-set → classic invent (+ optional multi-angle)
+    // with the full invent timeout, then first-page verify.
+    if (!searched.length) {
+      const multiAngles = selectMultiPassAngles(parsed, brief);
+      const useMultiAngle = multiAngles.length >= 2;
+      if (useMultiAngle) {
+        const config = resolveGrokConfig(apiKey, 0.7, 2800);
+        const mergedAngles = await searchMultiAngleWithAi(
+          config,
+          query,
+          parsed,
+          brief,
+          multiAngles,
+          tasteMemory,
+        );
+        if (mergedAngles.length > 0) {
+          const ideas = shapeIdeasForQuery(
+            mapIdeas(mergedAngles),
+            parsed,
+            shapeOpts,
+          );
+          if (ideas.length) {
+            return {
+              type: "ok",
+              result: await withFirstPageVerify({
+                status: "results",
+                ideas,
+                parsed,
+                provider: "ai",
+                moreAvailable: true,
+              }),
+            };
+          }
+        }
+      }
+
+      const config = resolveGrokConfig(apiKey, 0.72, 5000);
+      const json = await callGrokChat(
+        config,
+        buildPrimarySystemPrompt(true),
+        buildPrimaryUserPrompt(query, parsed, brief, true, tasteMemory),
+      );
+      if (!json) return { type: "fail", reason: "ai_empty" };
+      const rawIdeas = ideasFromPayload(json);
+      if (!rawIdeas.length) return { type: "fail", reason: "ai_empty" };
+      const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed, shapeOpts);
+      return {
+        type: "ok",
+        result: await withFirstPageVerify({
+          status: "results",
+          ideas,
+          parsed,
+          provider: "ai",
+          moreAvailable: true,
+        }),
+      };
+    }
+
+    const gapCount = Math.max(0, RESULT_POOL_SIZE - searched.length);
+    let invented: GiftResultIdea[] = [];
+    if (gapCount > 0) {
+      try {
+        invented = await inventGapIdeas(
+          apiKey,
+          query,
+          parsed,
+          brief,
+          gapCount,
+          tasteMemory,
+          searched.map((idea) => idea.name),
+        );
+      } catch (error) {
+        console.error("Invent gap-fill error", error);
+        // Search hits alone are enough to return results.
+      }
+    }
+
+    const merged = mergeSearchAndInvent(searched, invented, RESULT_POOL_SIZE);
+    if (!merged.length) {
       return { type: "fail", reason: "ai_empty" };
     }
 
-    const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed, shapeOpts);
-
+    const ideas = shapeIdeasForQuery(merged, parsed, shapeOpts);
+    const shoppable = searched.length;
     return {
       type: "ok",
       result: await withFirstPageVerify({
@@ -923,6 +1105,7 @@ async function searchWithAi(
         parsed,
         provider: "ai",
         moreAvailable: true,
+        note: `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"}; filled remaining slots with concrete ideas.`,
       }),
     };
   } catch (error) {
