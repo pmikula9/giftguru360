@@ -15,6 +15,9 @@ import { giftProvider } from "@/lib/gift-provider";
 import { getPersonForOwner, trimField } from "@/lib/people";
 import type { SimilarGiftSeed } from "@/lib/types";
 
+/** Allow invent + short verify without the host cutting the request off early. */
+export const maxDuration = 120;
+
 function parseSimilarTo(raw: unknown): SimilarGiftSeed | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const body = raw as Record<string, unknown>;

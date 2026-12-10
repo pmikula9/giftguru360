@@ -33,5 +33,6 @@ Gift ideas default to the **xAI Grok** chat completions API (`https://api.x.ai/v
 - `GIFTGURU_AI_API_KEY` — your **xAI / Grok** API key (not an OpenAI key). Required to leave sample mode. Create one at [console.x.ai](https://console.x.ai).
 - `GIFTGURU_AI_BASE_URL` — optional; defaults to `https://api.x.ai/v1`
 - `GIFTGURU_AI_MODEL` — optional; defaults to `grok-4.7`
+- `GIFTGURU_AI_REASONING_EFFORT` — optional; defaults to `low` so invent finishes quickly (`medium` / `high` / `xhigh` also accepted)
 
 The call lives in `src/lib/gift-provider.ts`. If the AI call fails or the key is missing, the sample matcher still runs.
