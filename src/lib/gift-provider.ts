@@ -71,13 +71,37 @@ import { verifyFirstPageProducts } from "./verify-products";
  * (parallel), then merge + existing diversity ranking. Thin / single-angle
  * requests stay on the single-call path. Find similar stays single-seed.
  * Override base URL / model with GIFTGURU_AI_BASE_URL and GIFTGURU_AI_MODEL.
+ * Override reasoning depth with GIFTGURU_AI_REASONING_EFFORT (default: low).
  */
 
 /**
  * Safety bound so a hung Grok socket becomes an honest failure instead of an
- * endless hang. Rich invent with thinking tokens can take several minutes.
+ * endless hang. With low reasoning effort, invent normally finishes in seconds;
+ * keep headroom for multi-angle + transient slowdowns without waiting minutes.
  */
-const GROK_CHAT_TIMEOUT_MS = 360_000;
+const GROK_CHAT_TIMEOUT_MS = 90_000;
+
+/** Default low: grok-4.7 otherwise reasons at "high" and invent can take minutes. */
+type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
+
+function resolveReasoningEffort(): ReasoningEffort {
+  const raw = (process.env.GIFTGURU_AI_REASONING_EFFORT || "low")
+    .trim()
+    .toLowerCase();
+  if (raw === "medium" || raw === "high" || raw === "xhigh" || raw === "low") {
+    return raw;
+  }
+  return "low";
+}
+
+class GrokHttpError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`Grok HTTP ${status}`);
+    this.name = "GrokHttpError";
+    this.status = status;
+  }
+}
 
 type AiUnavailableReason = NonNullable<GiftSearchResult["unavailableReason"]>;
 
@@ -96,6 +120,34 @@ function unavailableNote(reason: AiUnavailableReason): string {
     case "ai_error":
     default:
       return "Personalized AI gift ideas aren’t available right now. Retry in a moment — we won’t show the same starter catalog as if it were your search.";
+  }
+}
+
+function failReasonFromError(error: unknown): AiUnavailableReason {
+  if (isAbortError(error)) return "ai_timeout";
+  if (error instanceof GrokHttpError) {
+    if (error.status === 401 || error.status === 403) return "missing_key";
+    return "ai_error";
+  }
+  return "ai_error";
+}
+
+function parseAiPayload(content: string): AiPayload | null {
+  const trimmed = content.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed) as AiPayload;
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1)) as AiPayload;
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 }
 
@@ -143,6 +195,7 @@ type GrokChatConfig = {
   model: string;
   temperature: number;
   maxTokens: number;
+  reasoningEffort: ReasoningEffort;
 };
 
 function normalizeQuestions(raw: unknown): string[] {
@@ -328,10 +381,17 @@ function resolveGrokConfig(
     "",
   );
   const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
-  return { apiKey, baseUrl, model, temperature, maxTokens };
+  return {
+    apiKey,
+    baseUrl,
+    model,
+    temperature,
+    maxTokens,
+    reasoningEffort: resolveReasoningEffort(),
+  };
 }
 
-async function callGrokChat(
+async function callGrokChatOnce(
   config: GrokChatConfig,
   system: string,
   user: string,
@@ -346,6 +406,9 @@ async function callGrokChat(
       model: config.model,
       temperature: config.temperature,
       max_tokens: config.maxTokens,
+      // grok-4.7 defaults to high reasoning — that made invent take minutes and
+      // surface as "Personalized ideas unavailable" on the published host.
+      reasoning_effort: config.reasoningEffort,
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: system },
@@ -357,7 +420,7 @@ async function callGrokChat(
 
   if (!response.ok) {
     console.error("AI gift search failed", response.status);
-    return null;
+    throw new GrokHttpError(response.status);
   }
 
   const data = (await response.json()) as {
@@ -366,7 +429,24 @@ async function callGrokChat(
   const content = data.choices?.[0]?.message?.content;
   if (!content) return null;
 
-  return JSON.parse(content) as AiPayload;
+  return parseAiPayload(content);
+}
+
+async function callGrokChat(
+  config: GrokChatConfig,
+  system: string,
+  user: string,
+): Promise<AiPayload | null> {
+  try {
+    return await callGrokChatOnce(config, system, user);
+  } catch (error) {
+    // One retry on rate limit — common when multi-angle fires parallel calls.
+    if (error instanceof GrokHttpError && error.status === 429) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      return await callGrokChatOnce(config, system, user);
+    }
+    throw error;
+  }
 }
 
 function isAbortError(error: unknown): boolean {
@@ -693,7 +773,7 @@ async function expandWithAi(
     console.error("AI gift expand error", error);
     return {
       type: "fail",
-      reason: isAbortError(error) ? "ai_timeout" : "ai_error",
+      reason: failReasonFromError(error),
     };
   }
 }
@@ -849,7 +929,7 @@ async function searchWithAi(
     console.error("AI gift search error", error);
     return {
       type: "fail",
-      reason: isAbortError(error) ? "ai_timeout" : "ai_error",
+      reason: failReasonFromError(error),
     };
   }
 }

@@ -19,7 +19,8 @@ import type { GiftResultIdea } from "./types";
 /** How many leading ideas to attempt PDP verification for (first page). */
 export const VERIFY_FIRST_PAGE_SIZE = 8;
 
-const VERIFY_TIMEOUT_MS = 55_000;
+/** Keep verify short so invent can return ideas even when PDP lookup is slow. */
+const VERIFY_TIMEOUT_MS = 20_000;
 const SHOPPING_IDEA_TIMEOUT_MS = 9_000;
 const SHOPPING_CONCURRENCY = 4;
 
@@ -437,9 +438,24 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
     .map((idea, index) => `${index + 1}. id=${idea.id} :: ${idea.name}`)
     .join("\n");
 
+  const reasoningEffort = (
+    process.env.GIFTGURU_AI_REASONING_EFFORT || "low"
+  )
+    .trim()
+    .toLowerCase();
+  const effort =
+    reasoningEffort === "medium" ||
+    reasoningEffort === "high" ||
+    reasoningEffort === "xhigh" ||
+    reasoningEffort === "low"
+      ? reasoningEffort
+      : "low";
+
   const body = {
     model,
     temperature: 0,
+    // Match invent: default high reasoning made verify alone eat most of a request.
+    reasoning: { effort },
     tools: [
       {
         type: "web_search",
