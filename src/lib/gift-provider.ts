@@ -1,8 +1,4 @@
-import {
-  anglesFromQuery,
-  filterNearDuplicatesOf,
-  selectMultiPassAngles,
-} from "./diversity";
+import { anglesFromQuery, filterNearDuplicatesOf } from "./diversity";
 import { mapIdeasWithReliableBuyLinks, type AiIdeaInput } from "./enrich-buy-links";
 import {
   sanitizeExcludeIdeas,
@@ -524,23 +520,6 @@ function buildSimilarSystemPrompt(similarTo: SimilarGiftSeed): string {
   ].join("\n");
 }
 
-function buildAngleSystemPrompt(angle: string, ideaCount: number): string {
-  return [
-    `You invent personalized gift ideas focused on ONE taste angle for a real person. Your focus angle is "${angle}".`,
-    `Respond with JSON only in this shape: {"status":"results","clarifyingQuestions":[],"ideas":[${IDEA_JSON_FIELDS}]}`,
-    `Always set status to "results" and leave clarifyingQuestions empty. Return about ${ideaCount} concrete gift ideas for this focus angle (not a full 30-item dump).`,
-    `Every idea's primaryAngle must be "${angle}" or a clearly labeled adjacent fit under that angle.`,
-    "Still respect the full person brief (recipient, occasion, budget, other tastes, avoidances) — do not ignore the rest of who they are while focusing this angle.",
-    "Vary product types within this angle (wrap ≠ sweater ≠ scarf); ban near-duplicates of brand + type or title-only tweaks.",
-    DEEPER_THINKING_RULES,
-    UNIQUENESS_RULES,
-    PERSONALIZATION_RULES,
-    BUY_LINK_RULES,
-    NO_PDP_IDEA_RULES,
-    IMAGE_RULES,
-  ].join("\n");
-}
-
 function appendTasteMemory(
   prompt: string,
   tasteMemory: TasteMemorySignal[] | undefined,
@@ -563,32 +542,6 @@ function buildPrimaryUserPrompt(
     )}\n${formatAnglesForPrompt(parsed, brief)}\nLocal specificity hint: ${
       isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
     }\nforceResults: ${forceResults}`,
-    tasteMemory,
-  );
-}
-
-function buildAngleUserPrompt(
-  query: string,
-  parsed: ParsedGiftQuery,
-  brief: PersonalizationBrief,
-  angle: string,
-  allAngles: string[],
-  ideaCount: number,
-  tasteMemory?: TasteMemorySignal[],
-): string {
-  return appendTasteMemory(
-    [
-      `Gift request: ${query}`,
-      `Parsed hints: ${JSON.stringify(parsed)}`,
-      formatBriefForPrompt(brief),
-      `FOCUS ANGLE for this pass: ${angle}`,
-      `Other angles being covered in parallel (do not try to cover them here — stay on "${angle}"): ${JSON.stringify(
-        allAngles.filter((a) => a.toLowerCase() !== angle.toLowerCase()),
-      )}`,
-      `Return about ${ideaCount} ideas. Set primaryAngle to "${angle}" (or a clear adjacent label under it).`,
-      "Think first about how this angle shows up in their life alongside their other tastes, lifestyle, occasion, and budget — then invent concrete products (brand + type + material/finish).",
-      "Avoid luxury tropes and padding; every idea should feel considered for THIS person.",
-    ].join("\n"),
     tasteMemory,
   );
 }
@@ -660,71 +613,21 @@ function ideasFromPayload(payload: AiPayload | null): AiIdeaInput[] {
   );
 }
 
+/** Default invent budget after web_search (route maxDuration ~180s). */
+const GAP_INVENT_TIMEOUT_MS = 50_000;
+
 /**
- * Option C: parallel per-angle Grok calls, then merge into one pool.
- * Falls back to [] when every angle call fails (caller may try single-pass).
+ * Soft ceiling for the whole search-first primary path so the published host
+ * does not kill the request into a blank/empty client failure. Longer waits
+ * are OK when the UI shows progress — still leave a little room for JSON.
  */
-async function searchMultiAngleWithAi(
-  config: GrokChatConfig,
-  query: string,
-  parsed: ParsedGiftQuery,
-  brief: PersonalizationBrief,
-  angles: string[],
-  tasteMemory?: TasteMemorySignal[],
-): Promise<AiIdeaInput[]> {
-  const ideaCount = Math.max(
-    6,
-    Math.ceil(RESULT_POOL_SIZE / Math.max(angles.length, 1)),
-  );
-  const angleConfig = {
-    ...config,
-    // Slightly cooler than the blob path so each lane stays focused.
-    temperature: 0.7,
-    maxTokens: 4500,
-  };
-
-  const settled = await Promise.all(
-    angles.map(async (angle) => {
-      try {
-        const payload = await callGrokChat(
-          angleConfig,
-          buildAngleSystemPrompt(angle, ideaCount),
-          buildAngleUserPrompt(
-            query,
-            parsed,
-            brief,
-            angle,
-            angles,
-            ideaCount,
-            tasteMemory,
-          ),
-        );
-        const ideas = ideasFromPayload(payload);
-        // Stamp primaryAngle when the model omitted it so diversity ranking
-        // can still cover this lane on the first page.
-        return ideas.map((idea) => ({
-          ...idea,
-          primaryAngle:
-            (typeof idea.primaryAngle === "string" && idea.primaryAngle.trim()) ||
-            (typeof idea.primaryTaste === "string" && idea.primaryTaste.trim()) ||
-            angle,
-        }));
-      } catch (error) {
-        console.error(`AI gift search angle error (${angle})`, error);
-        return [] as AiIdeaInput[];
-      }
-    }),
-  );
-
-  return settled.flat();
-}
-
-/** Keep invent headroom after a possibly long web_search (route ~120s). */
-const GAP_INVENT_TIMEOUT_MS = 40_000;
+const PRIMARY_PATH_BUDGET_MS = 160_000;
 
 /**
  * Invent concrete fill-in ideas when search-first left gaps (no Buy required).
  * Always force results — clarifying already happened (or forceResults).
+ * Uses a single invent call (no multi-angle) so latency stays inside the
+ * remaining route budget after web_search.
  */
 async function inventGapIdeas(
   apiKey: string,
@@ -734,38 +637,17 @@ async function inventGapIdeas(
   gapCount: number,
   tasteMemory: TasteMemorySignal[],
   excludeTitles: string[],
+  timeoutMs: number = GAP_INVENT_TIMEOUT_MS,
 ): Promise<GiftResultIdea[]> {
   if (gapCount <= 0) return [];
+  if (timeoutMs < 8_000) return [];
 
   const shapeOpts = { tasteMemory, forSimilar: false };
-  const multiAngles = selectMultiPassAngles(parsed, brief);
-  // Multi-angle only when we still need a substantial fill and have 2+ tastes.
-  // Skip multi-angle when the gap is the whole pool after a search miss — one
-  // call is faster and still lands concrete ideas.
-  const useMultiAngle =
-    gapCount >= PAGE_SIZE &&
-    gapCount < RESULT_POOL_SIZE &&
-    multiAngles.length >= 2;
-
-  if (useMultiAngle) {
-    const config = resolveGrokConfig(apiKey, 0.7, 2800);
-    const merged = await searchMultiAngleWithAi(
-      config,
-      query,
-      parsed,
-      brief,
-      multiAngles,
-      tasteMemory,
-    );
-    if (merged.length) {
-      const mapped = shapeIdeasForQuery(mapIdeas(merged), parsed, shapeOpts);
-      return mapped
-        .filter((idea) => !titleMatchesAny(idea.name, excludeTitles))
-        .slice(0, gapCount);
-    }
-  }
-
-  const config = resolveGrokConfig(apiKey, 0.72, Math.min(4000, 1000 + gapCount * 160));
+  const config = resolveGrokConfig(
+    apiKey,
+    0.72,
+    Math.min(4000, 1000 + gapCount * 160),
+  );
   const system = [
     buildPrimarySystemPrompt(true),
     `GAP FILL: return about ${gapCount} NEW concrete gift ideas (not a huge dump).`,
@@ -782,7 +664,7 @@ async function inventGapIdeas(
     .filter(Boolean)
     .join("\n");
 
-  const json = await callGrokChat(config, system, user, GAP_INVENT_TIMEOUT_MS);
+  const json = await callGrokChat(config, system, user, timeoutMs);
   const rawIdeas = ideasFromPayload(json);
   if (!rawIdeas.length) return [];
   return shapeIdeasForQuery(mapIdeas(rawIdeas, gapCount + 4), parsed, shapeOpts)
@@ -982,6 +864,7 @@ async function searchWithAi(
       const rawIdeas = ideasFromPayload(json);
       if (!rawIdeas.length) return { type: "fail", reason: "ai_empty" };
       const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed, shapeOpts);
+      if (!ideas.length) return { type: "fail", reason: "ai_empty" };
       return {
         type: "ok",
         result: await withFirstPageVerify({
@@ -996,8 +879,11 @@ async function searchWithAi(
 
     // --- Search-first primary path ---
     // 1) Real PDPs from web_search (source∩PDP keep gate)
-    // 2) Invent concrete fill-ins only for remaining slots
+    // 2) Invent concrete fill-ins only when needed — and only with remaining
+    //    time budget (never multi-angle after search; that cascade timed out
+    //    live into empty / unavailable responses).
     // 3) Verify leftover first-page invent ideas when still missing Buy
+    const primaryStarted = Date.now();
     let searched: GiftResultIdea[] = [];
     try {
       searched = await searchShopProducts({
@@ -1013,52 +899,19 @@ async function searchWithAi(
       searched = [];
     }
 
-    // Search miss / empty keep-set → classic invent (+ optional multi-angle)
-    // with the full invent timeout, then first-page verify.
-    if (!searched.length) {
-      const multiAngles = selectMultiPassAngles(parsed, brief);
-      const useMultiAngle = multiAngles.length >= 2;
-      if (useMultiAngle) {
-        const config = resolveGrokConfig(apiKey, 0.7, 2800);
-        const mergedAngles = await searchMultiAngleWithAi(
-          config,
-          query,
-          parsed,
-          brief,
-          multiAngles,
-          tasteMemory,
-        );
-        if (mergedAngles.length > 0) {
-          const ideas = shapeIdeasForQuery(
-            mapIdeas(mergedAngles),
-            parsed,
-            shapeOpts,
-          );
-          if (ideas.length) {
-            return {
-              type: "ok",
-              result: await withFirstPageVerify({
-                status: "results",
-                ideas,
-                parsed,
-                provider: "ai",
-                moreAvailable: true,
-              }),
-            };
-          }
-        }
-      }
+    const elapsedMs = Date.now() - primaryStarted;
+    const inventBudgetMs = Math.max(
+      0,
+      Math.min(GAP_INVENT_TIMEOUT_MS, PRIMARY_PATH_BUDGET_MS - elapsedMs),
+    );
 
-      const config = resolveGrokConfig(apiKey, 0.72, 5000);
-      const json = await callGrokChat(
-        config,
-        buildPrimarySystemPrompt(true),
-        buildPrimaryUserPrompt(query, parsed, brief, true, tasteMemory),
-      );
-      if (!json) return { type: "fail", reason: "ai_empty" };
-      const rawIdeas = ideasFromPayload(json);
-      if (!rawIdeas.length) return { type: "fail", reason: "ai_empty" };
-      const ideas = shapeIdeasForQuery(mapIdeas(rawIdeas), parsed, shapeOpts);
+    // Enough shoppable hits for a full first page → return them (Load more
+    // can invent later). Waiting on invent after a solid search used to burn
+    // the live host budget into empty/unavailable — keep reliability first.
+    if (searched.length >= PAGE_SIZE) {
+      const ideas = shapeIdeasForQuery(searched, parsed, shapeOpts);
+      if (!ideas.length) return { type: "fail", reason: "ai_empty" };
+      const shoppable = searched.length;
       return {
         type: "ok",
         result: await withFirstPageVerify({
@@ -1067,6 +920,7 @@ async function searchWithAi(
           parsed,
           provider: "ai",
           moreAvailable: true,
+          note: `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"} that fit this request.`,
         }),
       };
     }
@@ -1083,10 +937,14 @@ async function searchWithAi(
           gapCount,
           tasteMemory,
           searched.map((idea) => idea.name),
+          // Search miss needs a fuller invent; partial hits use remaining budget.
+          searched.length === 0
+            ? Math.max(inventBudgetMs, GAP_INVENT_TIMEOUT_MS)
+            : inventBudgetMs,
         );
       } catch (error) {
         console.error("Invent gap-fill error", error);
-        // Search hits alone are enough to return results.
+        // Search hits alone are enough to return results when present.
       }
     }
 
@@ -1096,6 +954,9 @@ async function searchWithAi(
     }
 
     const ideas = shapeIdeasForQuery(merged, parsed, shapeOpts);
+    if (!ideas.length) {
+      return { type: "fail", reason: "ai_empty" };
+    }
     const shoppable = searched.length;
     return {
       type: "ok",
@@ -1105,7 +966,9 @@ async function searchWithAi(
         parsed,
         provider: "ai",
         moreAvailable: true,
-        note: `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"}; filled remaining slots with concrete ideas.`,
+        note: shoppable
+          ? `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"}; filled remaining slots with concrete ideas.`
+          : "Personalized ideas for this request (product pages were scarce — concrete fill-ins included).",
       }),
     };
   } catch (error) {

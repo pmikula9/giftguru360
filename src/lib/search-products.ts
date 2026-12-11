@@ -25,10 +25,11 @@ import type {
 } from "./types";
 
 /**
- * Practical ceiling so search + invent gaps still fit the route budget
- * (route maxDuration = 120). Prefer a solid first page of PDPs over a long hunt.
+ * Allow a full web_search pass — shoppers prefer waiting with clear progress
+ * over truncated searches. Invent still runs afterward only when needed, with
+ * remaining route budget (route maxDuration = 180).
  */
-const SEARCH_TIMEOUT_MS = 55_000;
+const SEARCH_TIMEOUT_MS = 70_000;
 
 /** How many shoppable hits to aim for from web_search (invent fills the rest). */
 const SEARCH_TARGET_COUNT = 10;
