@@ -25,11 +25,11 @@ import type {
 } from "./types";
 
 /**
- * Allow a full web_search pass — shoppers prefer waiting with clear progress
- * over truncated searches. Invent still runs afterward only when needed, with
- * remaining route budget (route maxDuration = 180).
+ * Cap web_search so invent (started in parallel) always has wall-clock room on
+ * the published host. Shoppers still see staged progress for longer waits;
+ * empty search must not starve invent into "unavailable".
  */
-const SEARCH_TIMEOUT_MS = 70_000;
+const SEARCH_TIMEOUT_MS = 45_000;
 
 /** How many shoppable hits to aim for from web_search (invent fills the rest). */
 const SEARCH_TARGET_COUNT = 10;
@@ -269,6 +269,13 @@ export type SearchShopProductsOptions = {
 export async function searchShopProducts(
   options: SearchShopProductsOptions,
 ): Promise<GiftResultIdea[]> {
+  // Smoke / diagnosis only: simulate live web_search miss so invent-parallel
+  // can be verified without depending on retailer search.
+  if ((process.env.GIFTGURU_FORCE_SEARCH_MISS || "").trim() === "1") {
+    console.warn("Search-first forced miss (GIFTGURU_FORCE_SEARCH_MISS=1)");
+    return [];
+  }
+
   const apiKey = process.env.GIFTGURU_AI_API_KEY;
   if (!apiKey) return [];
 
