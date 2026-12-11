@@ -102,9 +102,9 @@ function unavailableNote(reason: AiUnavailableReason): string {
     case "missing_key":
       return "Personalized AI gift ideas aren’t connected right now. Retry in a moment, or optionally browse the small starter list (same for everyone — not tailored).";
     case "ai_timeout":
-      return "Gift ideas took too long to invent. Retry for personalized picks — we won’t recycle the same starter catalog by default.";
+      return "Gift ideas took too long this time. Retry for personalized picks — we won’t recycle the same starter catalog by default.";
     case "ai_empty":
-      return "The AI helper didn’t return usable gift ideas. Retry for a fresh personalized list — we won’t fall back to the same starter catalog automatically.";
+      return "We couldn’t build a usable gift list from search or invent just now. Retry for a fresh personalized list — we won’t fall back to the same starter catalog automatically.";
     case "ai_error":
     default:
       return "Personalized AI gift ideas aren’t available right now. Retry in a moment — we won’t show the same starter catalog as if it were your search.";
@@ -162,6 +162,18 @@ async function withFirstPageVerify(
   if (result.status !== "results" || !result.ideas.length) return result;
   // Expand / Find similar stay invent-only (search-first is for primary results).
   if (result.expanded || result.similarTo) return result;
+  const leading = result.ideas.slice(0, PAGE_SIZE);
+  const shoppableLeading = leading.filter((idea) => Boolean(idea.url)).length;
+  // Already a full shoppable first page → nothing to backfill.
+  if (leading.length >= PAGE_SIZE && shoppableLeading >= PAGE_SIZE) {
+    return result;
+  }
+  // Pure invent (search miss): skip 8× web_search verify. That second pass
+  // timed out after invent and was a live path into "unavailable" even when
+  // invent already had ideas. Text-only cards are OK; Buy stays optional.
+  if (shoppableLeading === 0) {
+    return result;
+  }
   try {
     const ideas = await verifyFirstPageProducts(result.ideas);
     return { ...result, ideas };
@@ -613,21 +625,22 @@ function ideasFromPayload(payload: AiPayload | null): AiIdeaInput[] {
   );
 }
 
-/** Default invent budget after web_search (route maxDuration ~180s). */
-const GAP_INVENT_TIMEOUT_MS = 50_000;
-
 /**
- * Soft ceiling for the whole search-first primary path so the published host
- * does not kill the request into a blank/empty client failure. Longer waits
- * are OK when the UI shows progress — still leave a little room for JSON.
+ * Invent budget from t=0 (runs in parallel with web_search). Keep this under
+ * the published host's practical ceiling so rich searches still return ideas
+ * when search is empty/slow — serial invent-after-search was dying into
+ * status "unavailable" ("We couldn’t invent gifts for this person").
  */
-const PRIMARY_PATH_BUDGET_MS = 160_000;
+const INVENT_TIMEOUT_MS = 55_000;
+
+/** Minimum invent budget — below this, inventGapIdeas used to soft-skip to []. */
+const MIN_INVENT_TIMEOUT_MS = 12_000;
 
 /**
- * Invent concrete fill-in ideas when search-first left gaps (no Buy required).
- * Always force results — clarifying already happened (or forceResults).
- * Uses a single invent call (no multi-angle) so latency stays inside the
- * remaining route budget after web_search.
+ * Invent concrete gift ideas (no Buy required). Always force results —
+ * clarifying already happened (or forceResults). Single invent call (no
+ * multi-angle). Started in parallel with web_search so leftover-time
+ * starvation cannot wipe the result list.
  */
 async function inventGapIdeas(
   apiKey: string,
@@ -637,10 +650,10 @@ async function inventGapIdeas(
   gapCount: number,
   tasteMemory: TasteMemorySignal[],
   excludeTitles: string[],
-  timeoutMs: number = GAP_INVENT_TIMEOUT_MS,
+  timeoutMs: number = INVENT_TIMEOUT_MS,
 ): Promise<GiftResultIdea[]> {
   if (gapCount <= 0) return [];
-  if (timeoutMs < 8_000) return [];
+  const budget = Math.max(timeoutMs, MIN_INVENT_TIMEOUT_MS);
 
   const shapeOpts = { tasteMemory, forSimilar: false };
   const config = resolveGrokConfig(
@@ -650,8 +663,8 @@ async function inventGapIdeas(
   );
   const system = [
     buildPrimarySystemPrompt(true),
-    `GAP FILL: return about ${gapCount} NEW concrete gift ideas (not a huge dump).`,
-    "These fill slots after real product-page search. Prefer ideas that still fit when no Buy URL is known — write concrete no-PDP descriptions.",
+    `Return about ${gapCount} NEW concrete gift ideas (not a huge dump).`,
+    "Product-page search may attach Buy links separately — when you omit url, write concrete findable descriptions (brand + type + materials).",
     "Do not ask clarifying questions. Leave clarifyingQuestions empty.",
   ].join("\n");
   const user = [
@@ -664,7 +677,7 @@ async function inventGapIdeas(
     .filter(Boolean)
     .join("\n");
 
-  const json = await callGrokChat(config, system, user, timeoutMs);
+  const json = await callGrokChat(config, system, user, budget);
   const rawIdeas = ideasFromPayload(json);
   if (!rawIdeas.length) return [];
   return shapeIdeasForQuery(mapIdeas(rawIdeas, gapCount + 4), parsed, shapeOpts)
@@ -877,13 +890,27 @@ async function searchWithAi(
       };
     }
 
-    // --- Search-first primary path ---
-    // 1) Real PDPs from web_search (source∩PDP keep gate)
-    // 2) Invent concrete fill-ins only when needed — and only with remaining
-    //    time budget (never multi-angle after search; that cascade timed out
-    //    live into empty / unavailable responses).
-    // 3) Verify leftover first-page invent ideas when still missing Buy
-    const primaryStarted = Date.now();
+    // --- Search + invent in parallel (primary path) ---
+    // Live failure mode after PR #25: serial web_search → leftover invent
+    // budget often produced status "unavailable" ("We couldn’t invent gifts
+    // for this person") when search was empty/slow on the published host.
+    // Start invent at t=0 with a full budget; merge shoppable PDPs on top.
+    // Prefer search when it already fills a page (don't wait on invent).
+    // Never multi-angle after search.
+    const inventPromise = inventGapIdeas(
+      apiKey,
+      query,
+      parsed,
+      brief,
+      RESULT_POOL_SIZE,
+      tasteMemory,
+      [],
+      INVENT_TIMEOUT_MS,
+    ).catch((error) => {
+      console.error("Parallel invent error", error);
+      return [] as GiftResultIdea[];
+    });
+
     let searched: GiftResultIdea[] = [];
     try {
       searched = await searchShopProducts({
@@ -899,15 +926,8 @@ async function searchWithAi(
       searched = [];
     }
 
-    const elapsedMs = Date.now() - primaryStarted;
-    const inventBudgetMs = Math.max(
-      0,
-      Math.min(GAP_INVENT_TIMEOUT_MS, PRIMARY_PATH_BUDGET_MS - elapsedMs),
-    );
-
     // Enough shoppable hits for a full first page → return them (Load more
-    // can invent later). Waiting on invent after a solid search used to burn
-    // the live host budget into empty/unavailable — keep reliability first.
+    // can invent later). Invent may still finish in the background unused.
     if (searched.length >= PAGE_SIZE) {
       const ideas = shapeIdeasForQuery(searched, parsed, shapeOpts);
       if (!ideas.length) return { type: "fail", reason: "ai_empty" };
@@ -925,26 +945,34 @@ async function searchWithAi(
       };
     }
 
-    const gapCount = Math.max(0, RESULT_POOL_SIZE - searched.length);
     let invented: GiftResultIdea[] = [];
-    if (gapCount > 0) {
+    try {
+      invented = await inventPromise;
+      if (searched.length && invented.length) {
+        invented = invented.filter(
+          (idea) => !titleMatchesAny(idea.name, searched.map((s) => s.name)),
+        );
+      }
+    } catch (error) {
+      console.error("Invent await error", error);
+    }
+
+    // Last chance: if search missed and parallel invent also came back empty
+    // (timeout/race), try one short invent so rich searches still return ideas.
+    if (!searched.length && !invented.length) {
       try {
         invented = await inventGapIdeas(
           apiKey,
           query,
           parsed,
           brief,
-          gapCount,
+          PAGE_SIZE,
           tasteMemory,
-          searched.map((idea) => idea.name),
-          // Search miss needs a fuller invent; partial hits use remaining budget.
-          searched.length === 0
-            ? Math.max(inventBudgetMs, GAP_INVENT_TIMEOUT_MS)
-            : inventBudgetMs,
+          [],
+          MIN_INVENT_TIMEOUT_MS + 20_000,
         );
       } catch (error) {
-        console.error("Invent gap-fill error", error);
-        // Search hits alone are enough to return results when present.
+        console.error("Last-chance invent error", error);
       }
     }
 
