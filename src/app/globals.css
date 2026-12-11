@@ -213,6 +213,62 @@ body {
   backdrop-filter: blur(16px);
 }
 
+.search-progress {
+  display: flex;
+  gap: 0.9rem;
+  align-items: flex-start;
+  padding: 1rem 1.1rem;
+  border-radius: 1.15rem;
+  border: 1px solid rgba(212, 176, 122, 0.28);
+  background: linear-gradient(
+    145deg,
+    rgba(20, 48, 40, 0.72),
+    rgba(8, 22, 17, 0.55)
+  );
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+.search-progress__pulse {
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-top: 0.55rem;
+  border-radius: 999px;
+  background: var(--champagne);
+  box-shadow: 0 0 0 0 rgba(212, 176, 122, 0.45);
+  animation: search-progress-pulse 1.6s ease-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes search-progress-pulse {
+  0% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(212, 176, 122, 0.5);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 12px rgba(212, 176, 122, 0);
+  }
+  100% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(212, 176, 122, 0);
+  }
+}
+
+.search-progress__track {
+  height: 0.28rem;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(242, 246, 243, 0.12);
+  overflow: hidden;
+}
+
+.search-progress__bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--sage), var(--champagne));
+  transition: width 0.6s ease;
+}
+
 .search-shell:focus-within {
   border-color: rgba(212, 176, 122, 0.55);
 }

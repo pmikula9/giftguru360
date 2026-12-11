@@ -18,6 +18,164 @@ const EXAMPLE =
 
 const GENERIC_EXAMPLE = "gift for my mom";
 
+type SearchProgressMode = "primary" | "similar" | "expand" | "retry";
+
+/** Time-staged copy so a long Grok web_search feels like progress, not a hang. */
+const PRIMARY_PROGRESS_STEPS: Array<{ afterMs: number; label: string; detail: string }> = [
+  {
+    afterMs: 0,
+    label: "Reading your request",
+    detail: "Picking up who it’s for, the occasion, budget, and tastes.",
+  },
+  {
+    afterMs: 4_000,
+    label: "Searching real product pages",
+    detail: "Looking across major retailers for buyable matches — this can take a minute.",
+  },
+  {
+    afterMs: 22_000,
+    label: "Matching pages to this person",
+    detail: "Keeping only product pages that fit the brief (not gift guides or search dumps).",
+  },
+  {
+    afterMs: 45_000,
+    label: "Shaping personalized ideas",
+    detail: "Filling any gaps with concrete gift ideas tailored to your details.",
+  },
+  {
+    afterMs: 75_000,
+    label: "Still searching",
+    detail: "Good searches sometimes take a couple of minutes. Hang tight — we’re still working.",
+  },
+  {
+    afterMs: 110_000,
+    label: "Almost there",
+    detail: "Wrapping up the best matches we found. Thanks for waiting.",
+  },
+];
+
+const SIMILAR_PROGRESS_STEPS = [
+  {
+    afterMs: 0,
+    label: "Finding similar gifts",
+    detail: "Staying in the same genre as the idea you picked.",
+  },
+  {
+    afterMs: 12_000,
+    label: "Narrowing the lane",
+    detail: "Looking for nearby alternatives — not the same item.",
+  },
+  {
+    afterMs: 35_000,
+    label: "Still searching",
+    detail: "Similar picks can take a little longer. Still working.",
+  },
+];
+
+const EXPAND_PROGRESS_STEPS = [
+  {
+    afterMs: 0,
+    label: "Finding more ideas",
+    detail: "Expanding the search with fresh picks you haven’t seen yet.",
+  },
+  {
+    afterMs: 15_000,
+    label: "Still expanding",
+    detail: "Inventing another batch while skipping duplicates. Hang tight.",
+  },
+];
+
+function progressStepsFor(mode: SearchProgressMode) {
+  if (mode === "similar") return SIMILAR_PROGRESS_STEPS;
+  if (mode === "expand") return EXPAND_PROGRESS_STEPS;
+  return PRIMARY_PROGRESS_STEPS;
+}
+
+function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const steps = progressStepsFor(mode);
+
+  useEffect(() => {
+    if (!active) {
+      setElapsedMs(0);
+      return;
+    }
+    setElapsedMs(0);
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      setElapsedMs(Date.now() - started);
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [active, mode]);
+
+  let current = steps[0];
+  for (const step of steps) {
+    if (elapsedMs >= step.afterMs) current = step;
+  }
+  const stepIndex = Math.max(
+    0,
+    steps.findIndex((step) => step.label === current.label),
+  );
+
+  return {
+    elapsedMs,
+    label: current.label,
+    detail: current.detail,
+    stepIndex,
+    stepCount: steps.length,
+  };
+}
+
+function SearchProgressStatus({
+  active,
+  mode,
+}: {
+  active: boolean;
+  mode: SearchProgressMode;
+}) {
+  const progress = useStagedSearchProgress(active, mode);
+  if (!active) return null;
+
+  const seconds = Math.max(1, Math.round(progress.elapsedMs / 1000));
+
+  return (
+    <div
+      className="search-progress fade mt-5"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <div className="search-progress__pulse" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm tracking-[0.14em] text-champagne uppercase">
+          Working · {seconds}s
+        </p>
+        <p className="mt-1.5 font-[family-name:var(--font-fraunces)] text-xl text-foam sm:text-2xl">
+          {progress.label}…
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-text-muted sm:text-[0.95rem]">
+          {progress.detail}
+        </p>
+        <div
+          className="search-progress__track mt-4"
+          aria-hidden="true"
+        >
+          <div
+            className="search-progress__bar"
+            style={{
+              width: `${Math.min(
+                92,
+                12 + (progress.stepIndex / Math.max(progress.stepCount - 1, 1)) * 70 +
+                  Math.min(18, progress.elapsedMs / 6000),
+              )}%`,
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function formatPrice(value: number): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -81,6 +239,8 @@ export function GiftSearch() {
   const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
   const [expanding, setExpanding] = useState(false);
+  const [progressMode, setProgressMode] =
+    useState<SearchProgressMode>("primary");
   const [similarLoadingId, setSimilarLoadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GiftSearchResult | null>(null);
@@ -160,13 +320,25 @@ export function GiftSearch() {
     if (similarTo) {
       setSimilarLoadingId(similarTo.id);
       setSimilarSeed(similarTo);
+      setProgressMode("similar");
+    } else if (options?.allowSampleFallback || options?.forceResults) {
+      setProgressMode(result?.status === "unavailable" ? "retry" : "primary");
+      setSimilarSeed(null);
     } else {
+      setProgressMode("primary");
       setSimilarSeed(null);
     }
     setError(null);
     setCanExpandMore(true);
     const sampleOptIn = options?.allowSampleFallback === true;
     setUsingSampleFallback(sampleOptIn);
+
+    requestAnimationFrame(() => {
+      document.getElementById("search-progress")?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    });
 
     try {
       const response = await fetch("/api/gifts", {
@@ -322,6 +494,7 @@ export function GiftSearch() {
       return;
     }
 
+    setProgressMode("expand");
     setExpanding(true);
     setError(null);
 
@@ -535,9 +708,16 @@ export function GiftSearch() {
     result?.status === "needs_clarification" &&
     Array.isArray(result.clarifyingQuestions) &&
     result.clarifyingQuestions.length > 0;
-  const unavailable = result?.status === "unavailable";
+  // Empty "results" with no ideas is a bug-shaped response — treat like
+  // unavailable so shoppers get Retry instead of a blank "No strong matches".
+  const unavailable =
+    result?.status === "unavailable" ||
+    (result?.status === "results" &&
+      Array.isArray(result.ideas) &&
+      result.ideas.length === 0);
 
-  const totalIdeas = result?.status === "results" ? result.ideas.length : 0;
+  const totalIdeas =
+    result?.status === "results" && !unavailable ? result.ideas.length : 0;
   const totalPages = Math.max(1, Math.ceil(totalIdeas / PAGE_SIZE));
   const safePage = Math.min(Math.max(page, 1), totalPages);
   const pageStart = totalIdeas ? (safePage - 1) * PAGE_SIZE : 0;
@@ -675,10 +855,17 @@ export function GiftSearch() {
                 disabled={busy}
                 className="cta-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-base"
               >
-                {loading ? "Finding ideas…" : "Find gift ideas"}
+                {loading ? "Searching…" : "Find gift ideas"}
               </button>
             </div>
           </form>
+
+          <div id="search-progress">
+            <SearchProgressStatus
+              active={loading && !expanding}
+              mode={progressMode}
+            />
+          </div>
 
           {error ? (
             <p className="fade mt-4 text-sm text-[color:var(--danger)]" role="alert">
@@ -695,6 +882,11 @@ export function GiftSearch() {
           aria-live="polite"
         >
           <div className="mx-auto max-w-5xl">
+            {expanding ? (
+              <div className="mb-8">
+                <SearchProgressStatus active mode="expand" />
+              </div>
+            ) : null}
             {unavailable ? (
               <div className="fade max-w-2xl">
                 <p className="text-sm tracking-[0.16em] text-champagne uppercase">

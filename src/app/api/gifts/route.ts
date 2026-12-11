@@ -15,8 +15,12 @@ import { giftProvider } from "@/lib/gift-provider";
 import { getPersonForOwner, trimField } from "@/lib/people";
 import type { SimilarGiftSeed } from "@/lib/types";
 
-/** Allow invent + short verify without the host cutting the request off early. */
-export const maxDuration = 120;
+/**
+ * Search-first (web_search) + invent fill can take well over a minute.
+ * Shoppers see staged progress in the UI; prefer finishing with ideas over
+ * cutting the request short into an empty hang.
+ */
+export const maxDuration = 180;
 
 function parseSimilarTo(raw: unknown): SimilarGiftSeed | undefined {
   if (!raw || typeof raw !== "object") return undefined;
