@@ -100,15 +100,20 @@ type AiAttempt =
 function unavailableNote(reason: AiUnavailableReason): string {
   switch (reason) {
     case "missing_key":
-      return "Personalized AI gift ideas aren’t connected right now. Retry in a moment, or optionally browse the small starter list (same for everyone — not tailored).";
+      return "Personalized AI gift ideas aren’t connected right now — the live app needs a valid GIFTGURU_AI_API_KEY in App Secrets. Retry after the key is set, or optionally browse the small starter list (same for everyone — not tailored).";
     case "ai_timeout":
-      return "Gift ideas took too long this time. Retry for personalized picks — we won’t recycle the same starter catalog by default.";
+      return "Gift ideas took too long this time (the AI helper timed out). Retry for personalized picks — we won’t recycle the same starter catalog by default.";
     case "ai_empty":
-      return "We couldn’t build a usable gift list from search or invent just now. Retry for a fresh personalized list — we won’t fall back to the same starter catalog automatically.";
+      return "We couldn’t build a usable gift list from search or invent just now (empty AI response). Retry for a fresh personalized list — we won’t fall back to the same starter catalog automatically.";
     case "ai_error":
     default:
-      return "Personalized AI gift ideas aren’t available right now. Retry in a moment — we won’t show the same starter catalog as if it were your search.";
+      return "Personalized AI gift ideas aren’t available right now (the AI helper rejected the request). Check that GIFTGURU_AI_API_KEY in App Secrets is a valid xAI key, then retry — we won’t show the same starter catalog as if it were your search.";
   }
+}
+
+/** Server-side AI key: trim so whitespace-only does not look "configured". */
+function resolveAiApiKey(): string {
+  return (process.env.GIFTGURU_AI_API_KEY || "").trim();
 }
 
 function failReasonFromError(error: unknown): AiUnavailableReason {
@@ -168,10 +173,12 @@ async function withFirstPageVerify(
   if (leading.length >= PAGE_SIZE && shoppableLeading >= PAGE_SIZE) {
     return result;
   }
-  // Pure invent (search miss): skip 8× web_search verify. That second pass
-  // timed out after invent and was a live path into "unavailable" even when
-  // invent already had ideas. Text-only cards are OK; Buy stays optional.
-  if (shoppableLeading === 0) {
+  // Skip first-page verify whenever the first page is not already fully
+  // shoppable. Partial search (1–7 Buy links) used to burn another ~20s of
+  // web_search verify after invent — on the published host that still tipped
+  // rich searches into empty/unavailable. Search-first already attaches Buy
+  // for kept PDPs; invent fill-ins stay text-only (Buy optional).
+  if (shoppableLeading < PAGE_SIZE) {
     return result;
   }
   try {
@@ -220,6 +227,8 @@ type AiPayload = {
   status?: string;
   clarifyingQuestions?: unknown;
   ideas?: AiIdeaInput[];
+  /** Some model replies use gifts[] instead of ideas[]. */
+  gifts?: AiIdeaInput[];
 };
 
 type GrokChatConfig = {
@@ -619,22 +628,37 @@ function buildExpandUserPrompt(
 }
 
 function ideasFromPayload(payload: AiPayload | null): AiIdeaInput[] {
-  if (!payload || !Array.isArray(payload.ideas)) return [];
-  return payload.ideas.filter(
+  if (!payload) return [];
+  const raw = Array.isArray(payload.ideas)
+    ? payload.ideas
+    : Array.isArray(payload.gifts)
+      ? payload.gifts
+      : [];
+  return raw.filter(
     (idea) => idea && typeof idea === "object" && typeof idea.name === "string",
   );
 }
 
 /**
- * Invent budget from t=0 (runs in parallel with web_search). Keep this under
- * the published host's practical ceiling so rich searches still return ideas
- * when search is empty/slow — serial invent-after-search was dying into
- * status "unavailable" ("We couldn’t invent gifts for this person").
+ * Invent budget from t=0 (runs in parallel with web_search). Match the chat
+ * ceiling: on the published host invent often needs ~40–70s under load, and
+ * the old 55s abort was swallowed into [] → status "unavailable" / ai_empty
+ * ("We couldn’t invent gifts for this person") even though invent was mid-flight.
  */
-const INVENT_TIMEOUT_MS = 55_000;
+const INVENT_TIMEOUT_MS = GROK_CHAT_TIMEOUT_MS;
 
 /** Minimum invent budget — below this, inventGapIdeas used to soft-skip to []. */
 const MIN_INVENT_TIMEOUT_MS = 12_000;
+
+/** Last-chance invent after parallel miss — needs real headroom, not a stub. */
+const LAST_CHANCE_INVENT_TIMEOUT_MS = 75_000;
+
+type InventOutcome = {
+  ideas: GiftResultIdea[];
+  timedOut: boolean;
+  /** Set when invent threw — must not be masked as ai_empty. */
+  failReason?: AiUnavailableReason;
+};
 
 /**
  * Invent concrete gift ideas (no Buy required). Always force results —
@@ -685,11 +709,43 @@ async function inventGapIdeas(
     .slice(0, gapCount);
 }
 
+async function inventGapIdeasOutcome(
+  apiKey: string,
+  query: string,
+  parsed: ParsedGiftQuery,
+  brief: PersonalizationBrief,
+  gapCount: number,
+  tasteMemory: TasteMemorySignal[],
+  excludeTitles: string[],
+  timeoutMs: number = INVENT_TIMEOUT_MS,
+): Promise<InventOutcome> {
+  try {
+    const ideas = await inventGapIdeas(
+      apiKey,
+      query,
+      parsed,
+      brief,
+      gapCount,
+      tasteMemory,
+      excludeTitles,
+      timeoutMs,
+    );
+    return { ideas, timedOut: false };
+  } catch (error) {
+    console.error("Invent outcome error", error);
+    return {
+      ideas: [],
+      timedOut: isAbortError(error),
+      failReason: failReasonFromError(error),
+    };
+  }
+}
+
 async function expandWithAi(
   query: string,
   options: GiftSearchOptions,
 ): Promise<AiAttempt> {
-  const apiKey = process.env.GIFTGURU_AI_API_KEY;
+  const apiKey = resolveAiApiKey();
   if (!apiKey) return { type: "fail", reason: "missing_key" };
 
   const parsed = parseGiftQuery(query);
@@ -775,7 +831,7 @@ async function searchWithAi(
   query: string,
   options?: GiftSearchOptions,
 ): Promise<AiAttempt> {
-  const apiKey = process.env.GIFTGURU_AI_API_KEY;
+  const apiKey = resolveAiApiKey();
   if (!apiKey) return { type: "fail", reason: "missing_key" };
 
   if (options?.expand === true) {
@@ -897,7 +953,9 @@ async function searchWithAi(
     // Start invent at t=0 with a full budget; merge shoppable PDPs on top.
     // Prefer search when it already fills a page (don't wait on invent).
     // Never multi-angle after search.
-    const inventPromise = inventGapIdeas(
+    // Critical: invent aborts must NOT be swallowed into [] silently — that
+    // masked live timeouts as ai_empty after PR #26.
+    const inventPromise = inventGapIdeasOutcome(
       apiKey,
       query,
       parsed,
@@ -906,10 +964,7 @@ async function searchWithAi(
       tasteMemory,
       [],
       INVENT_TIMEOUT_MS,
-    ).catch((error) => {
-      console.error("Parallel invent error", error);
-      return [] as GiftResultIdea[];
-    });
+    );
 
     let searched: GiftResultIdea[] = [];
     try {
@@ -945,39 +1000,73 @@ async function searchWithAi(
       };
     }
 
-    let invented: GiftResultIdea[] = [];
+    let inventOutcome: InventOutcome = { ideas: [], timedOut: false };
     try {
-      invented = await inventPromise;
-      if (searched.length && invented.length) {
-        invented = invented.filter(
-          (idea) => !titleMatchesAny(idea.name, searched.map((s) => s.name)),
-        );
-      }
+      inventOutcome = await inventPromise;
     } catch (error) {
       console.error("Invent await error", error);
+      inventOutcome = {
+        ideas: [],
+        timedOut: isAbortError(error),
+        failReason: failReasonFromError(error),
+      };
+    }
+    let invented = inventOutcome.ideas;
+    if (searched.length && invented.length) {
+      invented = invented.filter(
+        (idea) => !titleMatchesAny(idea.name, searched.map((s) => s.name)),
+      );
+    }
+
+    // Auth / hard AI failures must not be retried into a fake ai_empty.
+    // Live symptom: bad/whitespace App Secret → Grok 400/401 in ~100–200ms →
+    // "We couldn’t build a usable gift list…" even though invent never ran.
+    if (
+      !searched.length &&
+      !invented.length &&
+      inventOutcome.failReason &&
+      inventOutcome.failReason !== "ai_timeout"
+    ) {
+      return { type: "fail", reason: inventOutcome.failReason };
     }
 
     // Last chance: if search missed and parallel invent also came back empty
-    // (timeout/race), try one short invent so rich searches still return ideas.
+    // (timeout/empty), try one fuller invent so rich searches still return ideas.
+    let lastChanceTimedOut = false;
+    let lastChanceFail: AiUnavailableReason | undefined;
     if (!searched.length && !invented.length) {
-      try {
-        invented = await inventGapIdeas(
-          apiKey,
-          query,
-          parsed,
-          brief,
-          PAGE_SIZE,
-          tasteMemory,
-          [],
-          MIN_INVENT_TIMEOUT_MS + 20_000,
-        );
-      } catch (error) {
-        console.error("Last-chance invent error", error);
-      }
+      const lastChance = await inventGapIdeasOutcome(
+        apiKey,
+        query,
+        parsed,
+        brief,
+        PAGE_SIZE,
+        tasteMemory,
+        [],
+        LAST_CHANCE_INVENT_TIMEOUT_MS,
+      );
+      invented = lastChance.ideas;
+      lastChanceTimedOut = lastChance.timedOut;
+      lastChanceFail = lastChance.failReason;
     }
 
     const merged = mergeSearchAndInvent(searched, invented, RESULT_POOL_SIZE);
     if (!merged.length) {
+      if (
+        lastChanceFail &&
+        lastChanceFail !== "ai_timeout" &&
+        !inventOutcome.timedOut
+      ) {
+        return { type: "fail", reason: lastChanceFail };
+      }
+      // Prefer honest timeout when invent aborted and search also missed —
+      // previously this looked identical to ai_empty in the UI.
+      if (inventOutcome.timedOut || lastChanceTimedOut) {
+        return { type: "fail", reason: "ai_timeout" };
+      }
+      if (inventOutcome.failReason) {
+        return { type: "fail", reason: inventOutcome.failReason };
+      }
       return { type: "fail", reason: "ai_empty" };
     }
 

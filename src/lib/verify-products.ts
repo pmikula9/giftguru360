@@ -423,7 +423,7 @@ function parseJsonObject(text: string): { matches?: VerifyMatchPayload[] } | nul
 }
 
 async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]> {
-  const apiKey = process.env.GIFTGURU_AI_API_KEY;
+  const apiKey = (process.env.GIFTGURU_AI_API_KEY || "").trim();
   if (!apiKey) return ideas;
 
   const targets = ideas.slice(0, VERIFY_FIRST_PAGE_SIZE);

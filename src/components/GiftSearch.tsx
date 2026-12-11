@@ -899,6 +899,11 @@ export function GiftSearch() {
                   {result.note ||
                     "Retry for AI ideas tailored to your details. We won’t quietly show the same starter catalog for every person."}
                 </p>
+                {result.unavailableReason ? (
+                  <p className="mt-2 text-xs tracking-wide text-text-muted/80">
+                    Reason code: {result.unavailableReason}
+                  </p>
+                ) : null}
                 <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
                   <button
                     type="button"
