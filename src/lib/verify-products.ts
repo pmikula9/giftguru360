@@ -1,13 +1,16 @@
 /**
- * Hybrid invent → verify: look up real product-detail pages for the first
- * page of invented ideas. Attach Buy + image only on strict title matches.
- * Never remap the invented name onto a different SKU. Unmatched ideas stay
- * visible without Buy.
+ * First-page PDP verify for invent fill-ins (after search-first).
+ * Look up real product-detail pages for leading ideas that still lack Buy.
+ * Attach Buy + image only on strict title matches. Never remap the invented
+ * name onto a different SKU. Unmatched ideas stay visible without Buy.
  *
  * Lookup order:
  * 1. Optional paid shopping API when GIFTGURU_SHOPPING_API_KEY is set
  *    (Rainforest Amazon search by default; SerpAPI when provider=serpapi).
  * 2. Otherwise Grok Responses + web_search (prefer Grok; uses AI key).
+ *
+ * Primary shoppable results come from search-first (source∩PDP) in
+ * search-products.ts — this module only backfills invent gaps on page 1.
  */
 
 import { resolveBuyLink } from "./buy-links";
