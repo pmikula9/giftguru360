@@ -276,7 +276,7 @@ export async function searchShopProducts(
     return [];
   }
 
-  const apiKey = process.env.GIFTGURU_AI_API_KEY;
+  const apiKey = (process.env.GIFTGURU_AI_API_KEY || "").trim();
   if (!apiKey) return [];
 
   const targetCount = Math.max(
@@ -330,15 +330,23 @@ export async function searchShopProducts(
   };
 
   try {
-    const response = await fetch(`${baseUrl}/responses`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
-    });
+    const fetchSearch = async () =>
+      fetch(`${baseUrl}/responses`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+      });
+
+    let response = await fetchSearch();
+    // One retry on rate limit — invent often runs in parallel on the same key.
+    if (response.status === 429) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      response = await fetchSearch();
+    }
 
     if (!response.ok) {
       console.error("Search-first gift lookup failed", response.status);
