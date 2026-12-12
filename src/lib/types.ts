@@ -105,6 +105,11 @@ export type GiftSearchResult = {
     | "ai_error"
     | "ai_empty"
     | "ai_timeout";
+  /**
+   * Safe provider rejection detail for diagnosis (e.g. "HTTP 400 · invalid_request_error").
+   * Never includes API keys or raw request bodies.
+   */
+  unavailableDetail?: string;
 };
 
 /** Compact thumbs memory passed into prompts + ranking. */

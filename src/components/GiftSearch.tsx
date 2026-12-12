@@ -902,6 +902,9 @@ export function GiftSearch() {
                 {result.unavailableReason ? (
                   <p className="mt-2 text-xs tracking-wide text-text-muted/80">
                     Reason code: {result.unavailableReason}
+                    {result.unavailableDetail
+                      ? ` · ${result.unavailableDetail}`
+                      : ""}
                   </p>
                 ) : null}
                 <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">

@@ -84,18 +84,29 @@ function resolveReasoningEffort(): ReasoningEffort {
 
 class GrokHttpError extends Error {
   status: number;
-  constructor(status: number) {
-    super(`Grok HTTP ${status}`);
+  /** Safe provider code/type only — never the API key or full raw body. */
+  errorType?: string;
+  constructor(status: number, errorType?: string) {
+    super(
+      errorType ? `Grok HTTP ${status} (${errorType})` : `Grok HTTP ${status}`,
+    );
     this.name = "GrokHttpError";
     this.status = status;
+    this.errorType = errorType;
   }
 }
 
 type AiUnavailableReason = NonNullable<GiftSearchResult["unavailableReason"]>;
 
+type AiFailInfo = {
+  reason: AiUnavailableReason;
+  /** Safe detail for the UI (HTTP status + optional provider error type). */
+  detail?: string;
+};
+
 type AiAttempt =
   | { type: "ok"; result: GiftSearchResult }
-  | { type: "fail"; reason: AiUnavailableReason };
+  | { type: "fail"; reason: AiUnavailableReason; detail?: string };
 
 function unavailableNote(reason: AiUnavailableReason): string {
   switch (reason) {
@@ -116,13 +127,56 @@ function resolveAiApiKey(): string {
   return (process.env.GIFTGURU_AI_API_KEY || "").trim();
 }
 
-function failReasonFromError(error: unknown): AiUnavailableReason {
-  if (isAbortError(error)) return "ai_timeout";
-  if (error instanceof GrokHttpError) {
-    if (error.status === 401 || error.status === 403) return "missing_key";
-    return "ai_error";
+/** Keep only short alphanumeric provider codes — never echo free-text messages. */
+function sanitizeProviderErrorType(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().slice(0, 80);
+  if (!/^[a-zA-Z0-9._-]+$/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+async function readSafeGrokErrorType(
+  response: Response,
+): Promise<string | undefined> {
+  try {
+    const data = (await response.clone().json()) as {
+      error?: { code?: unknown; type?: unknown };
+      code?: unknown;
+      type?: unknown;
+    };
+    return (
+      sanitizeProviderErrorType(data.error?.code) ||
+      sanitizeProviderErrorType(data.error?.type) ||
+      sanitizeProviderErrorType(data.code) ||
+      sanitizeProviderErrorType(data.type)
+    );
+  } catch {
+    return undefined;
   }
-  return "ai_error";
+}
+
+function formatUnavailableDetail(
+  status: number,
+  errorType?: string,
+): string {
+  return errorType ? `HTTP ${status} · ${errorType}` : `HTTP ${status}`;
+}
+
+function failInfoFromError(error: unknown): AiFailInfo {
+  if (isAbortError(error)) return { reason: "ai_timeout" };
+  if (error instanceof GrokHttpError) {
+    if (error.status === 401 || error.status === 403) {
+      return {
+        reason: "missing_key",
+        detail: formatUnavailableDetail(error.status, error.errorType),
+      };
+    }
+    return {
+      reason: "ai_error",
+      detail: formatUnavailableDetail(error.status, error.errorType),
+    };
+  }
+  return { reason: "ai_error" };
 }
 
 function parseAiPayload(content: string): AiPayload | null {
@@ -159,6 +213,13 @@ function aiUnavailableResult(
     note: unavailableNote(reason),
     ...extras,
   };
+}
+
+function aiFail(
+  reason: AiUnavailableReason,
+  detail?: string,
+): Extract<AiAttempt, { type: "fail" }> {
+  return detail ? { type: "fail", reason, detail } : { type: "fail", reason };
 }
 
 async function withFirstPageVerify(
@@ -462,8 +523,13 @@ async function callGrokChatOnce(
   });
 
   if (!response.ok) {
-    console.error("AI gift search failed", response.status);
-    throw new GrokHttpError(response.status);
+    const errorType = await readSafeGrokErrorType(response);
+    console.error(
+      "AI gift search failed",
+      response.status,
+      errorType || "(no error type)",
+    );
+    throw new GrokHttpError(response.status, errorType);
   }
 
   const data = (await response.json()) as {
@@ -658,6 +724,8 @@ type InventOutcome = {
   timedOut: boolean;
   /** Set when invent threw — must not be masked as ai_empty. */
   failReason?: AiUnavailableReason;
+  /** Safe HTTP/provider detail when invent threw. */
+  failDetail?: string;
 };
 
 /**
@@ -733,10 +801,12 @@ async function inventGapIdeasOutcome(
     return { ideas, timedOut: false };
   } catch (error) {
     console.error("Invent outcome error", error);
+    const info = failInfoFromError(error);
     return {
       ideas: [],
       timedOut: isAbortError(error),
-      failReason: failReasonFromError(error),
+      failReason: info.reason,
+      failDetail: info.detail,
     };
   }
 }
@@ -820,10 +890,8 @@ async function expandWithAi(
     };
   } catch (error) {
     console.error("AI gift expand error", error);
-    return {
-      type: "fail",
-      reason: failReasonFromError(error),
-    };
+    const info = failInfoFromError(error);
+    return aiFail(info.reason, info.detail);
   }
 }
 
@@ -1005,10 +1073,12 @@ async function searchWithAi(
       inventOutcome = await inventPromise;
     } catch (error) {
       console.error("Invent await error", error);
+      const info = failInfoFromError(error);
       inventOutcome = {
         ideas: [],
         timedOut: isAbortError(error),
-        failReason: failReasonFromError(error),
+        failReason: info.reason,
+        failDetail: info.detail,
       };
     }
     let invented = inventOutcome.ideas;
@@ -1027,13 +1097,14 @@ async function searchWithAi(
       inventOutcome.failReason &&
       inventOutcome.failReason !== "ai_timeout"
     ) {
-      return { type: "fail", reason: inventOutcome.failReason };
+      return aiFail(inventOutcome.failReason, inventOutcome.failDetail);
     }
 
     // Last chance: if search missed and parallel invent also came back empty
     // (timeout/empty), try one fuller invent so rich searches still return ideas.
     let lastChanceTimedOut = false;
     let lastChanceFail: AiUnavailableReason | undefined;
+    let lastChanceDetail: string | undefined;
     if (!searched.length && !invented.length) {
       const lastChance = await inventGapIdeasOutcome(
         apiKey,
@@ -1048,6 +1119,7 @@ async function searchWithAi(
       invented = lastChance.ideas;
       lastChanceTimedOut = lastChance.timedOut;
       lastChanceFail = lastChance.failReason;
+      lastChanceDetail = lastChance.failDetail;
     }
 
     const merged = mergeSearchAndInvent(searched, invented, RESULT_POOL_SIZE);
@@ -1057,22 +1129,22 @@ async function searchWithAi(
         lastChanceFail !== "ai_timeout" &&
         !inventOutcome.timedOut
       ) {
-        return { type: "fail", reason: lastChanceFail };
+        return aiFail(lastChanceFail, lastChanceDetail);
       }
       // Prefer honest timeout when invent aborted and search also missed —
       // previously this looked identical to ai_empty in the UI.
       if (inventOutcome.timedOut || lastChanceTimedOut) {
-        return { type: "fail", reason: "ai_timeout" };
+        return aiFail("ai_timeout");
       }
       if (inventOutcome.failReason) {
-        return { type: "fail", reason: inventOutcome.failReason };
+        return aiFail(inventOutcome.failReason, inventOutcome.failDetail);
       }
-      return { type: "fail", reason: "ai_empty" };
+      return aiFail("ai_empty");
     }
 
     const ideas = shapeIdeasForQuery(merged, parsed, shapeOpts);
     if (!ideas.length) {
-      return { type: "fail", reason: "ai_empty" };
+      return aiFail("ai_empty");
     }
     const shoppable = searched.length;
     return {
@@ -1090,10 +1162,8 @@ async function searchWithAi(
     };
   } catch (error) {
     console.error("AI gift search error", error);
-    return {
-      type: "fail",
-      reason: failReasonFromError(error),
-    };
+    const info = failInfoFromError(error);
+    return aiFail(info.reason, info.detail);
   }
 }
 
@@ -1107,7 +1177,10 @@ async function resolveAiOrSample(
   if (options?.allowSampleFallback === true) {
     return await searchSample(query, options);
   }
-  return aiUnavailableResult(query, attempt.reason, extras);
+  return aiUnavailableResult(query, attempt.reason, {
+    ...extras,
+    ...(attempt.detail ? { unavailableDetail: attempt.detail } : {}),
+  });
 }
 
 async function searchSample(
