@@ -117,10 +117,43 @@ export function isProductPage(raw: string): boolean {
       return /\/products\//i.test(path);
     }
 
+    if (host === "crateandbarrel.com" || host.endsWith(".crateandbarrel.com")) {
+      return /\/[a-z0-9-]+\/s\d+/i.test(path) || /\/products?\//i.test(path);
+    }
+
+    if (
+      host === "royalcopenhagen.com" ||
+      host.endsWith(".royalcopenhagen.com")
+    ) {
+      // Brand PDPs are often /us/en/.../product-slug or /products/...
+      const segments = pathLower.split("/").filter(Boolean);
+      if (/\/products?\//i.test(path)) return true;
+      if (
+        segments.length >= 3 &&
+        /(plate|bowl|cup|mug|teapot|vase|dish|saucer|fluted)/i.test(pathLower)
+      ) {
+        return true;
+      }
+    }
+
     // Generic retailer PDP patterns: /product(s)/slug with enough path depth.
     if (/\/products?\/[^/]+/i.test(path)) {
       const segments = pathLower.split("/").filter(Boolean);
       if (segments.length >= 2) return true;
+    }
+
+    // Brand / specialty sites: deep product-ish paths (not /search or /collections alone).
+    {
+      const segments = pathLower.split("/").filter(Boolean);
+      if (
+        segments.length >= 3 &&
+        !GUIDE_OR_LIST_SEGMENTS.test(`/${segments[0]}/`) &&
+        /(plate|bowl|scarf|sweater|watch|glove|bag|serum|perfume|teapot|mug)/i.test(
+          pathLower,
+        )
+      ) {
+        return true;
+      }
     }
 
     // Some brand sites use /dp/ASIN-style paths.

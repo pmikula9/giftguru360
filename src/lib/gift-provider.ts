@@ -749,7 +749,7 @@ async function inventGapIdeas(
     buildPrimarySystemPrompt(true),
     `Return about ${gapCount} NEW concrete gift ideas (not a huge dump).`,
     "Product-page search may attach Buy links separately — when you omit url, write concrete findable descriptions (real brand + product type + materials/size) so a later lookup can match a real product page.",
-    "Prefer real, currently sold product names (brand + model/line) over vague category labels — that makes Buy links easier to attach.",
+    "Prefer real, currently sold product names (brand + collection/model + item type) over vague category labels — e.g. “Royal Copenhagen Blue Fluted Plain dinner plate”, not “nice porcelain plate”. That makes Buy links easier to attach.",
     "Do not ask clarifying questions. Leave clarifyingQuestions empty.",
   ].join("\n");
   const user = [

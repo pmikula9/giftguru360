@@ -178,6 +178,7 @@ export function storeNameFromUrl(url: string): string | null {
       "bose.com": "Bose",
       "sony.com": "Sony",
       "williams-sonoma.com": "Williams Sonoma",
+      "royalcopenhagen.com": "Royal Copenhagen",
       "hermes.com": "Hermès",
       "apple.com": "Apple",
       "bestbuy.com": "Best Buy",

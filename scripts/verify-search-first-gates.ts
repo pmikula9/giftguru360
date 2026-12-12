@@ -11,6 +11,13 @@ import {
   collectSearchSourceKeys,
   keepSearchShopGifts,
 } from "../src/lib/search-products";
+import { isProductPage } from "../src/lib/product-pages";
+import {
+  isConcreteBrandProductIdea,
+  isStrictProductTitleMatch,
+  pickVerifyLookupIdeas,
+} from "../src/lib/verify-products";
+import type { GiftResultIdea } from "../src/lib/types";
 
 function assert(cond: unknown, message: string): asserts cond {
   if (!cond) throw new Error(message);
@@ -127,6 +134,57 @@ function main() {
     softKept[0].url?.includes("B08LMHVVMT"),
     "soft-keep should retain the PDP",
   );
+
+  const china =
+    "Royal Copenhagen Blue Fluted Plain Porcelain Dinner Plate";
+  assert(isConcreteBrandProductIdea(china), "china title should be concrete");
+  assert(
+    isStrictProductTitleMatch(
+      china,
+      "Royal Copenhagen Blue Fluted Plain Dinner Plate",
+    ),
+    "plain plate should match",
+  );
+  assert(
+    !isStrictProductTitleMatch(
+      china,
+      "Royal Copenhagen Blue Fluted Mega Dinner Plate",
+    ),
+    "mega sibling must not match plain",
+  );
+  assert(
+    isProductPage(
+      "https://www.royalcopenhagen.com/us/blue-fluted-plain/dinner-plate",
+    ),
+    "brand path should count as PDP",
+  );
+
+  const pool = [
+    {
+      id: "vague",
+      name: "soft cozy throw",
+      url: null,
+      whyItFits: "",
+      priceApprox: 1,
+      category: "Home",
+      matchScore: 1,
+      storeName: null,
+      imageUrl: null,
+    },
+    {
+      id: "rc",
+      name: china,
+      url: null,
+      whyItFits: "",
+      priceApprox: 1,
+      category: "China",
+      matchScore: 1,
+      storeName: null,
+      imageUrl: null,
+    },
+  ] as GiftResultIdea[];
+  const picked = pickVerifyLookupIdeas(pool, 1);
+  assert(picked[0]?.id === "rc", "concrete china should be verify-first");
 
   console.log("OK: search-first PDP / source keep gates");
 }
