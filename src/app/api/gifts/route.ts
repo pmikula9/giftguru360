@@ -16,11 +16,11 @@ import { getPersonForOwner, trimField } from "@/lib/people";
 import type { SimilarGiftSeed } from "@/lib/types";
 
 /**
- * Search-first (web_search) + invent fill can take well over a minute.
- * Shoppers see staged progress in the UI; prefer finishing with ideas over
- * cutting the request short into an empty hang.
+ * Search-first (web_search) + invent + Buy verify can take several minutes on
+ * very specific niche requests. Prefer finishing the full pipeline (including
+ * Buy lookup) over cutting short. UI shows ongoing progress while we work.
  */
-export const maxDuration = 180;
+export const maxDuration = 300;
 
 function parseSimilarTo(raw: unknown): SimilarGiftSeed | undefined {
   if (!raw || typeof raw !== "object") return undefined;

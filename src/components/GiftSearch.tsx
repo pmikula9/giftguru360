@@ -45,14 +45,32 @@ const PRIMARY_PROGRESS_STEPS: Array<{ afterMs: number; label: string; detail: st
   },
   {
     afterMs: 75_000,
-    label: "Still searching",
-    detail: "Good searches sometimes take a couple of minutes. Hang tight — we’re still working.",
+    label: "Still working on this search",
+    detail: "Very specific gifts can take a few minutes. We’re still looking — hang tight.",
   },
   {
-    afterMs: 110_000,
-    label: "Almost there",
-    detail: "Wrapping up the best matches we found. Thanks for waiting.",
+    afterMs: 120_000,
+    label: "Checking more retailers",
+    detail: "Digging for exact product pages that fit the details you typed.",
   },
+  {
+    afterMs: 180_000,
+    label: "Confirming buyable matches",
+    detail: "Attaching real product links where we can. Still in progress.",
+  },
+  {
+    afterMs: 240_000,
+    label: "Finishing a thorough pass",
+    detail: "Almost done wrapping the list — specific requests get a longer look on purpose.",
+  },
+];
+
+/** Rotating WIP lines after the last staged step so long waits stay “alive”. */
+const PRIMARY_LATE_WIP_DETAILS = [
+  "Still working — specific gift hunts often take longer than a quick search.",
+  "We’re not stuck: still matching brands, collections, and product pages.",
+  "Hang tight — finishing invent + buy-link checks for this request.",
+  "In progress: preferring real product pages over rushing an empty result.",
 ];
 
 const SIMILAR_PROGRESS_STEPS = [
@@ -71,6 +89,11 @@ const SIMILAR_PROGRESS_STEPS = [
     label: "Still searching",
     detail: "Similar picks can take a little longer. Still working.",
   },
+  {
+    afterMs: 70_000,
+    label: "Still working on similar picks",
+    detail: "In progress — keeping the same genre while we dig for more.",
+  },
 ];
 
 const EXPAND_PROGRESS_STEPS = [
@@ -84,12 +107,104 @@ const EXPAND_PROGRESS_STEPS = [
     label: "Still expanding",
     detail: "Inventing another batch while skipping duplicates. Hang tight.",
   },
+  {
+    afterMs: 45_000,
+    label: "Still working on more ideas",
+    detail: "In progress — building another batch without repeats.",
+  },
 ];
 
 function progressStepsFor(mode: SearchProgressMode) {
   if (mode === "similar") return SIMILAR_PROGRESS_STEPS;
   if (mode === "expand") return EXPAND_PROGRESS_STEPS;
   return PRIMARY_PROGRESS_STEPS;
+}
+
+function formatElapsedClock(elapsedMs: number): string {
+  const totalSec = Math.max(0, Math.floor(elapsedMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins <= 0) return `${Math.max(1, secs)}s`;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+/** Client wait aligned under server maxDuration (300s) so long niche searches aren't cut early. */
+const SEARCH_CLIENT_TIMEOUT_MS = 290_000;
+
+function searchWaitErrorMessage(error: unknown, elapsedMs: number): string {
+  const name =
+    error && typeof error === "object" && "name" in error
+      ? String((error as { name: unknown }).name)
+      : "";
+  const isAbort = name === "AbortError" || name === "TimeoutError";
+  if (isAbort || elapsedMs >= 120_000) {
+    return "That specific search was still working when we lost the connection. Try again — detailed gift hunts can take a few minutes.";
+  }
+  if (elapsedMs >= 45_000) {
+    return "We were still searching when the connection dropped. Give it another try — this wasn’t a quick miss.";
+  }
+  return "Couldn’t reach GiftGuru360 — check your connection and try again.";
+}
+
+/** Moving gift box so waiting for invent/search clearly feels in progress. */
+function SearchingGiftBox() {
+  return (
+    <div className="gift-loader" aria-hidden="true">
+      <div className="gift-loader__bob">
+        <svg
+          className="gift-loader__svg"
+          viewBox="0 0 64 64"
+          width="56"
+          height="56"
+          fill="none"
+        >
+          <rect
+            className="gift-loader__box"
+            x="10"
+            y="28"
+            width="44"
+            height="28"
+            rx="4"
+            fill="currentColor"
+          />
+          <rect
+            className="gift-loader__lid"
+            x="8"
+            y="20"
+            width="48"
+            height="10"
+            rx="3"
+            fill="currentColor"
+          />
+          <rect
+            className="gift-loader__ribbon-v"
+            x="29"
+            y="20"
+            width="6"
+            height="36"
+            rx="1.5"
+            fill="var(--champagne)"
+          />
+          <rect
+            className="gift-loader__ribbon-h"
+            x="10"
+            y="34"
+            width="44"
+            height="6"
+            rx="1.5"
+            fill="var(--champagne)"
+          />
+          <path
+            className="gift-loader__bow"
+            d="M32 20c-4-6-12-7-14-3 3 1 7 3 14 3 7 0 11-2 14-3-2-4-10-3-14 3Z"
+            fill="var(--champagne)"
+          />
+        </svg>
+      </div>
+      <span className="gift-loader__spark gift-loader__spark--a" />
+      <span className="gift-loader__spark gift-loader__spark--b" />
+    </div>
+  );
 }
 
 function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
@@ -105,7 +220,7 @@ function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
     const started = Date.now();
     const id = window.setInterval(() => {
       setElapsedMs(Date.now() - started);
-    }, 500);
+    }, 400);
     return () => window.clearInterval(id);
   }, [active, mode]);
 
@@ -117,13 +232,33 @@ function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
     0,
     steps.findIndex((step) => step.label === current.label),
   );
+  const lastStepAt = steps[steps.length - 1]?.afterMs ?? 0;
+  const pastLastStep = elapsedMs >= lastStepAt;
+  let detail = current.detail;
+  if (mode === "primary" && pastLastStep && PRIMARY_LATE_WIP_DETAILS.length) {
+    const tick = Math.floor((elapsedMs - lastStepAt) / 18_000);
+    detail =
+      PRIMARY_LATE_WIP_DETAILS[tick % PRIMARY_LATE_WIP_DETAILS.length] ||
+      current.detail;
+  }
+
+  // Keep the bar creeping during long niche waits so it never looks frozen.
+  const barPct = Math.min(
+    96,
+    10 +
+      (stepIndex / Math.max(steps.length - 1, 1)) * 62 +
+      Math.min(18, elapsedMs / 8_000) +
+      (pastLastStep ? Math.min(8, (elapsedMs - lastStepAt) / 20_000) : 0),
+  );
 
   return {
     elapsedMs,
     label: current.label,
-    detail: current.detail,
+    detail,
     stepIndex,
     stepCount: steps.length,
+    pastLastStep,
+    barPct,
   };
 }
 
@@ -137,19 +272,23 @@ function SearchProgressStatus({
   const progress = useStagedSearchProgress(active, mode);
   if (!active) return null;
 
-  const seconds = Math.max(1, Math.round(progress.elapsedMs / 1000));
+  const clock = formatElapsedClock(progress.elapsedMs);
 
   return (
     <div
-      className="search-progress fade mt-5"
+      className={
+        progress.pastLastStep
+          ? "search-progress search-progress--long fade mt-5"
+          : "search-progress fade mt-5"
+      }
       role="status"
       aria-live="polite"
       aria-busy="true"
     >
-      <div className="search-progress__pulse" aria-hidden="true" />
+      <SearchingGiftBox />
       <div className="min-w-0 flex-1">
         <p className="text-sm tracking-[0.14em] text-champagne uppercase">
-          Working · {seconds}s
+          Still working · {clock}
         </p>
         <p className="mt-1.5 font-[family-name:var(--font-fraunces)] text-xl text-foam sm:text-2xl">
           {progress.label}…
@@ -162,14 +301,12 @@ function SearchProgressStatus({
           aria-hidden="true"
         >
           <div
-            className="search-progress__bar"
-            style={{
-              width: `${Math.min(
-                92,
-                12 + (progress.stepIndex / Math.max(progress.stepCount - 1, 1)) * 70 +
-                  Math.min(18, progress.elapsedMs / 6000),
-              )}%`,
-            }}
+            className={
+              progress.pastLastStep
+                ? "search-progress__bar search-progress__bar--indeterminate"
+                : "search-progress__bar"
+            }
+            style={{ width: `${progress.barPct}%` }}
           />
         </div>
       </div>
@@ -341,10 +478,17 @@ export function GiftSearch() {
       });
     });
 
+    const waitStarted = Date.now();
+    const controller = new AbortController();
+    const killTimer = window.setTimeout(
+      () => controller.abort(),
+      SEARCH_CLIENT_TIMEOUT_MS,
+    );
     try {
       const response = await fetch("/api/gifts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           query: trimmed || similarTo?.name || "",
           forceResults: options?.forceResults === true,
@@ -367,7 +511,17 @@ export function GiftSearch() {
             : undefined,
         }),
       });
-      const data = (await response.json()) as GiftSearchResult & { error?: string };
+      let data: GiftSearchResult & { error?: string };
+      try {
+        data = (await response.json()) as GiftSearchResult & { error?: string };
+      } catch (parseError) {
+        setResult(null);
+        setPage(1);
+        setError(
+          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+        );
+        return;
+      }
 
       if (!response.ok) {
         setResult(null);
@@ -446,11 +600,12 @@ export function GiftSearch() {
           block: "start",
         });
       });
-    } catch {
+    } catch (error) {
       setResult(null);
       setPage(1);
-      setError("Network hiccup — please try again.");
+      setError(searchWaitErrorMessage(error, Date.now() - waitStarted));
     } finally {
+      window.clearTimeout(killTimer);
       setLoading(false);
       setSimilarLoadingId(null);
     }
@@ -499,6 +654,12 @@ export function GiftSearch() {
     setExpanding(true);
     setError(null);
 
+    const waitStarted = Date.now();
+    const controller = new AbortController();
+    const killTimer = window.setTimeout(
+      () => controller.abort(),
+      SEARCH_CLIENT_TIMEOUT_MS,
+    );
     try {
       const excludeIdeas = result.ideas.map((idea) => ({
         id: idea.id,
@@ -511,6 +672,7 @@ export function GiftSearch() {
       const response = await fetch("/api/gifts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           query: searchQuery || seed?.name || result.similarTo?.name || "",
           expand: true,
@@ -541,7 +703,15 @@ export function GiftSearch() {
                 : undefined,
         }),
       });
-      const data = (await response.json()) as GiftSearchResult & { error?: string };
+      let data: GiftSearchResult & { error?: string };
+      try {
+        data = (await response.json()) as GiftSearchResult & { error?: string };
+      } catch (parseError) {
+        setError(
+          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+        );
+        return;
+      }
 
       if (!response.ok) {
         setError(
@@ -606,9 +776,10 @@ export function GiftSearch() {
           block: "start",
         });
       });
-    } catch {
-      setError("Network hiccup — please try again.");
+    } catch (error) {
+      setError(searchWaitErrorMessage(error, Date.now() - waitStarted));
     } finally {
+      window.clearTimeout(killTimer);
       setExpanding(false);
     }
   }

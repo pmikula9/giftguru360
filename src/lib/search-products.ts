@@ -29,6 +29,10 @@ import type {
  * the published host. Shoppers still see staged progress for longer waits;
  * empty search must not starve invent into "unavailable".
  */
+/**
+ * Cap web_search so invent (parallel) keeps wall-clock room. Niche queries
+ * may use the full window — progress UI covers the wait; Buy verify still runs.
+ */
 const SEARCH_TIMEOUT_MS = 45_000;
 
 /** How many shoppable hits to aim for from web_search (invent fills the rest). */

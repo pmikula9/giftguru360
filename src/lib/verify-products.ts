@@ -714,21 +714,83 @@ async function runGrokVerifyPass(
   }
 }
 
-async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]> {
+export type VerifyBudgetOptions = {
+  /**
+   * Wall-clock ms left for PDP verify. When low, skip or shorten verify so
+   * invent/search ideas still return under the route maxDuration.
+   */
+  budgetMs?: number;
+};
+
+/** How to spend a verify budget across gift-retail + optional open retry. */
+export function planVerifyPasses(budgetMs: number | undefined): {
+  skip: boolean;
+  firstPassMs: number;
+  openRetryMs: number;
+  lookupBatch: number;
+} {
+  // Only skip Buy verify when the host is about to cut us off — never as a
+  // strategy to “beat the deadline” on niche searches.
+  const HARD_SKIP_MS = 10_000;
+  const OPEN_RETRY_MS = 25_000;
+  const full = VERIFY_TIMEOUT_MS + OPEN_RETRY_MS;
+
+  if (budgetMs != null && budgetMs < HARD_SKIP_MS) {
+    return { skip: true, firstPassMs: 0, openRetryMs: 0, lookupBatch: 0 };
+  }
+
+  const available = budgetMs == null ? full : budgetMs;
+  // Prefer both passes whenever possible.
+  if (available >= full) {
+    return {
+      skip: false,
+      firstPassMs: VERIFY_TIMEOUT_MS,
+      openRetryMs: OPEN_RETRY_MS,
+      lookupBatch: VERIFY_LOOKUP_BATCH,
+    };
+  }
+
+  // Split remaining time: keep a first pass, then whatever is left for open retry.
+  const firstPassMs = Math.min(
+    VERIFY_TIMEOUT_MS,
+    Math.max(HARD_SKIP_MS, available - Math.min(OPEN_RETRY_MS, available / 2)),
+  );
+  const openRetryMs = Math.max(0, available - firstPassMs);
+  return {
+    skip: false,
+    firstPassMs,
+    openRetryMs,
+    lookupBatch: VERIFY_LOOKUP_BATCH,
+  };
+}
+
+async function verifyWithGrok(
+  ideas: GiftResultIdea[],
+  options?: VerifyBudgetOptions,
+): Promise<GiftResultIdea[]> {
+  const plan = planVerifyPasses(options?.budgetMs);
+  if (plan.skip) {
+    console.warn("Skipping Grok PDP verify — pipeline budget too low");
+    return ideas;
+  }
+
   // Prefer concrete brand+product invent titles anywhere in the pool
   // (not only the first page), so china / fashion fill-ins still get Buy.
-  const needLookup = pickVerifyLookupIdeas(ideas, VERIFY_LOOKUP_BATCH);
+  const needLookup = pickVerifyLookupIdeas(ideas, plan.lookupBatch);
   if (!needLookup.length) return ideas;
 
   let next = await runGrokVerifyPass(
     ideas,
     needLookup,
     "gift_retail",
-    VERIFY_TIMEOUT_MS,
+    plan.firstPassMs,
   );
 
   // Second short pass for concrete brand ideas still missing Buy — open web
   // search so manufacturer PDPs (e.g. royalcopenhagen.com) can attach.
+  // Skipped when the pipeline deadline leaves no room (niche / slow invent).
+  if (!plan.openRetryMs) return next;
+
   const stillConcrete = needLookup.filter((idea) => {
     if (!isConcreteBrandProductIdea(idea.name)) return false;
     const updated = next.find((row) => row.id === idea.id);
@@ -739,7 +801,7 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
       next,
       stillConcrete.slice(0, 4),
       "open",
-      25_000,
+      plan.openRetryMs,
     );
   }
 
@@ -765,11 +827,19 @@ export function prioritizeVerifiedOnFirstPage(
 /**
  * Verify PDPs for the first page of invented ideas.
  * Shopping API first (when keyed); else Grok web_search. Soft-fails open.
+ * Pass budgetMs so Buy lookup cannot starve returning ideas on niche searches.
  */
 export async function verifyFirstPageProducts(
   ideas: GiftResultIdea[],
+  options?: VerifyBudgetOptions,
 ): Promise<GiftResultIdea[]> {
   if (!ideas.length) return ideas;
+
+  const plan = planVerifyPasses(options?.budgetMs);
+  if (plan.skip) {
+    console.warn("Skipping PDP verify — returning ideas without Buy backfill");
+    return prioritizeVerifiedOnFirstPage(ideas, PAGE_SIZE);
+  }
 
   let next = ideas;
   if (shoppingProvider() !== "none") {
@@ -780,7 +850,12 @@ export async function verifyFirstPageProducts(
     next.some((idea) => !idea.url && isConcreteBrandProductIdea(idea.name)) ||
     next.slice(0, VERIFY_FIRST_PAGE_SIZE).some((idea) => !idea.url);
   if (needsGrok && process.env.GIFTGURU_AI_API_KEY) {
-    next = await verifyWithGrok(next);
+    const spentHint = shoppingProvider() !== "none" ? 9_000 : 0;
+    const grokBudget =
+      options?.budgetMs == null
+        ? undefined
+        : Math.max(0, options.budgetMs - spentHint);
+    next = await verifyWithGrok(next, { budgetMs: grokBudget });
   }
 
   return prioritizeVerifiedOnFirstPage(next, PAGE_SIZE);
