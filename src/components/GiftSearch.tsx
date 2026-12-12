@@ -80,20 +80,47 @@ const SIMILAR_PROGRESS_STEPS = [
     detail: "Staying in the same genre as the idea you picked.",
   },
   {
-    afterMs: 12_000,
+    afterMs: 8_000,
     label: "Narrowing the lane",
     detail: "Looking for nearby alternatives — not the same item.",
   },
   {
-    afterMs: 35_000,
-    label: "Still searching",
-    detail: "Similar picks can take a little longer. Still working.",
+    afterMs: 22_000,
+    label: "Searching product pages",
+    detail: "Checking retailers for buyable matches in this genre.",
   },
   {
-    afterMs: 70_000,
-    label: "Still working on similar picks",
-    detail: "In progress — keeping the same genre while we dig for more.",
+    afterMs: 45_000,
+    label: "Still searching",
+    detail: "Similar picks can take a few minutes on purpose. Still working.",
   },
+  {
+    afterMs: 75_000,
+    label: "Shaping similar ideas",
+    detail: "Filling gaps with nearby alternatives — hang tight.",
+  },
+  {
+    afterMs: 120_000,
+    label: "Checking more retailers",
+    detail: "Still in the same genre — digging for more product pages.",
+  },
+  {
+    afterMs: 180_000,
+    label: "Confirming buyable matches",
+    detail: "Attaching real product links where we can. Still in progress.",
+  },
+  {
+    afterMs: 240_000,
+    label: "Finishing a thorough pass",
+    detail: "Almost done — Find similar gets the same long look as a full search.",
+  },
+];
+
+const SIMILAR_LATE_WIP_DETAILS = [
+  "Still working — similar gifts often need an extra pass.",
+  "Not stuck: still matching the same genre and product pages.",
+  "Hang tight — finishing invent + buy-link checks for nearby picks.",
+  "In progress: preferring real product pages over rushing an empty result.",
 ];
 
 const EXPAND_PROGRESS_STEPS = [
@@ -131,19 +158,81 @@ function formatElapsedClock(elapsedMs: number): string {
 /** Client wait aligned under server maxDuration (300s) so long niche searches aren't cut early. */
 const SEARCH_CLIENT_TIMEOUT_MS = 290_000;
 
-function searchWaitErrorMessage(error: unknown, elapsedMs: number): string {
+/** Only a near-instant drop counts as a real connection blip. */
+const SHORT_NETWORK_BLIP_MS = 8_000;
+
+function searchWaitErrorMessage(
+  error: unknown,
+  elapsedMs: number,
+  mode: SearchProgressMode = "primary",
+): string {
   const name =
     error && typeof error === "object" && "name" in error
       ? String((error as { name: unknown }).name)
       : "";
   const isAbort = name === "AbortError" || name === "TimeoutError";
-  if (isAbort || elapsedMs >= 120_000) {
-    return "That specific search was still working when we lost the connection. Try again — detailed gift hunts can take a few minutes.";
+  // Never show “check your connection” after a long WIP wait — that was just
+  // a thorough search/Find similar that got interrupted.
+  if (!isAbort && elapsedMs < SHORT_NETWORK_BLIP_MS) {
+    return "Couldn’t reach GiftGuru360 — check your connection and try again.";
   }
-  if (elapsedMs >= 45_000) {
-    return "We were still searching when the connection dropped. Give it another try — this wasn’t a quick miss.";
+  if (mode === "similar") {
+    return isAbort || elapsedMs >= 90_000
+      ? "Find similar was still working when we were cut off. Try again — nearby picks can take a few minutes."
+      : "We were still finding similar gifts when the request stopped. Give it another try — this wasn’t a quick miss.";
   }
-  return "Couldn’t reach GiftGuru360 — check your connection and try again.";
+  return isAbort || elapsedMs >= 120_000
+    ? "That specific search was still working when we were cut off. Try again — detailed gift hunts can take a few minutes."
+    : "We were still searching when the request stopped. Give it another try — this wasn’t a quick miss.";
+}
+
+/** Gate/API sometimes returns snake_case codes — never show those raw. */
+function isOpaqueErrorCode(value: string): boolean {
+  return /^[a-z0-9_]+$/i.test(value.trim());
+}
+
+function giftsHttpErrorMessage(
+  response: Response,
+  data: { error?: string; reason?: string } | null,
+  elapsedMs: number,
+  mode: SearchProgressMode = "primary",
+): string {
+  const raw = (data?.error || data?.reason || "").trim();
+  const lower = raw.toLowerCase();
+
+  if (
+    response.status === 401 ||
+    lower === "sign_in_required" ||
+    lower === "unauthorized"
+  ) {
+    return "Sign in to search for gifts.";
+  }
+  if (response.status === 403 || lower === "not_a_person") {
+    return "Sign in with a personal account to search for gifts.";
+  }
+  if (response.status === 429) {
+    return raw && !isOpaqueErrorCode(raw)
+      ? raw
+      : "You’re searching a little fast — wait a moment and try again.";
+  }
+  if (
+    response.status >= 500 ||
+    response.status === 408 ||
+    response.status === 499
+  ) {
+    if (elapsedMs >= SHORT_NETWORK_BLIP_MS) {
+      return searchWaitErrorMessage(
+        { name: "TimeoutError" },
+        elapsedMs,
+        mode,
+      );
+    }
+    return data?.error && !isOpaqueErrorCode(data.error)
+      ? data.error
+      : "Something went wrong finding gifts. Try again.";
+  }
+  if (raw && !isOpaqueErrorCode(raw)) return raw;
+  return "Couldn’t find gifts right now.";
 }
 
 /** Moving gift box so waiting for invent/search clearly feels in progress. */
@@ -239,6 +328,12 @@ function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
     const tick = Math.floor((elapsedMs - lastStepAt) / 18_000);
     detail =
       PRIMARY_LATE_WIP_DETAILS[tick % PRIMARY_LATE_WIP_DETAILS.length] ||
+      current.detail;
+  }
+  if (mode === "similar" && pastLastStep && SIMILAR_LATE_WIP_DETAILS.length) {
+    const tick = Math.floor((elapsedMs - lastStepAt) / 16_000);
+    detail =
+      SIMILAR_LATE_WIP_DETAILS[tick % SIMILAR_LATE_WIP_DETAILS.length] ||
       current.detail;
   }
 
@@ -479,6 +574,7 @@ export function GiftSearch() {
     });
 
     const waitStarted = Date.now();
+    const waitMode: SearchProgressMode = similarTo ? "similar" : "primary";
     const controller = new AbortController();
     const killTimer = window.setTimeout(
       () => controller.abort(),
@@ -511,14 +607,29 @@ export function GiftSearch() {
             : undefined,
         }),
       });
-      let data: GiftSearchResult & { error?: string };
+      let data: (GiftSearchResult & { error?: string; reason?: string }) | null =
+        null;
       try {
-        data = (await response.json()) as GiftSearchResult & { error?: string };
+        data = (await response.json()) as GiftSearchResult & {
+          error?: string;
+          reason?: string;
+        };
       } catch (parseError) {
         setResult(null);
         setPage(1);
         setError(
-          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+          !response.ok
+            ? giftsHttpErrorMessage(
+                response,
+                null,
+                Date.now() - waitStarted,
+                waitMode,
+              )
+            : searchWaitErrorMessage(
+                parseError,
+                Date.now() - waitStarted,
+                waitMode,
+              ),
         );
         return;
       }
@@ -527,10 +638,12 @@ export function GiftSearch() {
         setResult(null);
         setPage(1);
         setError(
-          data.error ||
-            (response.status === 401
-              ? "Sign in to search for gifts."
-              : "Couldn’t find gifts right now."),
+          giftsHttpErrorMessage(
+            response,
+            data,
+            Date.now() - waitStarted,
+            waitMode,
+          ),
         );
         return;
       }
@@ -603,7 +716,9 @@ export function GiftSearch() {
     } catch (error) {
       setResult(null);
       setPage(1);
-      setError(searchWaitErrorMessage(error, Date.now() - waitStarted));
+      setError(
+        searchWaitErrorMessage(error, Date.now() - waitStarted, waitMode),
+      );
     } finally {
       window.clearTimeout(killTimer);
       setLoading(false);
@@ -703,22 +818,36 @@ export function GiftSearch() {
                 : undefined,
         }),
       });
-      let data: GiftSearchResult & { error?: string };
+      let data: (GiftSearchResult & { error?: string; reason?: string }) | null =
+        null;
       try {
-        data = (await response.json()) as GiftSearchResult & { error?: string };
+        data = (await response.json()) as GiftSearchResult & {
+          error?: string;
+          reason?: string;
+        };
       } catch (parseError) {
         setError(
-          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+          !response.ok
+            ? giftsHttpErrorMessage(
+                response,
+                null,
+                Date.now() - waitStarted,
+              )
+            : searchWaitErrorMessage(parseError, Date.now() - waitStarted),
         );
         return;
       }
 
       if (!response.ok) {
+        const message = giftsHttpErrorMessage(
+          response,
+          data,
+          Date.now() - waitStarted,
+        );
         setError(
-          data.error ||
-            (response.status === 401
-              ? "Sign in to search for gifts."
-              : "Couldn’t find more ideas right now."),
+          message === "Couldn’t find gifts right now."
+            ? "Couldn’t find more ideas right now."
+            : message,
         );
         return;
       }

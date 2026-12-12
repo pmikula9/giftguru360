@@ -356,6 +356,8 @@ export type SearchShopProductsOptions = {
   tasteMemory?: TasteMemorySignal[];
   targetCount?: number;
   avoidTitles?: string[];
+  /** Cap web_search wait (default SEARCH_TIMEOUT_MS). Find similar uses a shorter budget. */
+  timeoutMs?: number;
 };
 
 /**
@@ -427,6 +429,11 @@ export async function searchShopProducts(
     ],
   };
 
+  const timeoutMs = Math.max(
+    8_000,
+    Math.min(SEARCH_TIMEOUT_MS, options.timeoutMs ?? SEARCH_TIMEOUT_MS),
+  );
+
   try {
     const fetchSearch = async () =>
       fetch(`${baseUrl}/responses`, {
@@ -436,7 +443,7 @@ export async function searchShopProducts(
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
     let response = await fetchSearch();

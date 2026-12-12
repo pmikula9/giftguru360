@@ -108,10 +108,15 @@ export async function POST(request: Request) {
 
     let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
     if (personId) {
-      const person = await getPersonForOwner(identity, personId);
-      if (person) {
-        const rows = await listFeedbackForPerson(identity, personId);
-        persistedSignals = rows.map(signalFromRow);
+      // Soft-fail taste memory: a DB blip must not 500 the whole gift search.
+      try {
+        const person = await getPersonForOwner(identity, personId);
+        if (person) {
+          const rows = await listFeedbackForPerson(identity, personId);
+          persistedSignals = rows.map(signalFromRow);
+        }
+      } catch (error) {
+        console.error("Gift search taste-memory lookup failed", error);
       }
     }
 

@@ -238,6 +238,13 @@ const VERIFY_RESERVE_MS = 55_000;
  */
 const LAST_CHANCE_MIN_REMAINING_MS = 70_000;
 
+/**
+ * Find similar uses the same soft wall as primary (route maxDuration 300s).
+ * Prefer finishing invent + Buy verify over cutting the search short; only
+ * soft-fail verify near the hard host cut-off.
+ */
+export const SIMILAR_PIPELINE_SOFT_DEADLINE_MS = PIPELINE_SOFT_DEADLINE_MS;
+
 export function msUntilPipelineDeadline(
   startedAtMs: number,
   nowMs: number = Date.now(),
@@ -956,12 +963,26 @@ async function searchWithAi(
 
   try {
     if (similarTo) {
-      // Find similar: same pipeline as primary search — shoppable PDPs first,
-      // invent fill-ins second, then first-page Buy verify. Genre stays locked.
+      // Find similar: same long budget as primary — search + invent + Buy verify.
+      // Soft-fail verify only near the hard host cut-off; prefer finishing.
       const genre = resolveGenreSignature(similarTo);
       const lane =
         genre.productType || similarTo.category || genre.category || "nearby";
       const similarBrief = buildPersonalizationBrief(parsed);
+      const pipelineStartedAt = Date.now();
+      const similarRemaining = () =>
+        msUntilPipelineDeadline(
+          pipelineStartedAt,
+          Date.now(),
+          SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
+        );
+
+      // Full invent window unless we're already near the soft wall.
+      const inventBudget = Math.max(
+        MIN_INVENT_TIMEOUT_MS,
+        Math.min(INVENT_TIMEOUT_MS, similarRemaining() - VERIFY_RESERVE_MS),
+      );
+
       const inventPromise = (async (): Promise<InventOutcome> => {
         try {
           const config = resolveGrokConfig(apiKey, 0.65, 4500);
@@ -979,7 +1000,7 @@ async function searchWithAi(
               tasteMemory,
               { forSimilar: true },
             ),
-            INVENT_TIMEOUT_MS,
+            inventBudget,
           );
           if (!json) {
             return { ideas: [], timedOut: false, failReason: "ai_empty" };
@@ -1011,6 +1032,7 @@ async function searchWithAi(
 
       let searched: GiftResultIdea[] = [];
       try {
+        // Full product-page search window (same as primary); no early cut.
         searched = await searchShopProducts({
           query: buildSimilarSearchQuery(query, similarTo),
           parsed,
@@ -1028,21 +1050,35 @@ async function searchWithAi(
         searched = [];
       }
 
-      if (searched.length >= PAGE_SIZE) {
-        const ideas = shapeIdeasForQuery(searched, parsed, shapeOpts);
+      const finishSimilar = async (
+        ideas: GiftResultIdea[],
+        note: string,
+      ): Promise<AiAttempt> => {
         if (!ideas.length) return { type: "fail", reason: "ai_empty" };
+        // budgetMs lets verify skip only when remaining < ~10s (hard cut-off).
         return {
           type: "ok",
-          result: await withFirstPageVerify({
-            status: "results",
-            ideas,
-            parsed,
-            provider: "ai",
-            similarTo: { id: similarTo.id, name: similarTo.name },
-            note: `Similar ${lane} picks to “${similarTo.name}”.`,
-            moreAvailable: true,
-          }),
+          result: await withFirstPageVerify(
+            {
+              status: "results",
+              ideas,
+              parsed,
+              provider: "ai",
+              similarTo: { id: similarTo.id, name: similarTo.name },
+              note,
+              moreAvailable: true,
+            },
+            { budgetMs: similarRemaining() },
+          ),
         };
+      };
+
+      if (searched.length >= PAGE_SIZE) {
+        const ideas = shapeIdeasForQuery(searched, parsed, shapeOpts);
+        return finishSimilar(
+          ideas,
+          `Similar ${lane} picks to “${similarTo.name}”.`,
+        );
       }
 
       const inventOutcome = await inventPromise;
@@ -1073,22 +1109,16 @@ async function searchWithAi(
         parsed,
         shapeOpts,
       );
-      if (!ideas.length) return { type: "fail", reason: "ai_empty" };
       const shoppable = ideas.filter((idea) => Boolean(idea.url)).length;
-      return {
-        type: "ok",
-        result: await withFirstPageVerify({
-          status: "results",
-          ideas,
-          parsed,
-          provider: "ai",
-          similarTo: { id: similarTo.id, name: similarTo.name },
-          note: shoppable
-            ? `Similar ${lane} picks to “${similarTo.name}” (with product pages where we found them).`
+      const nearHardCut = similarRemaining() < 10_000;
+      return finishSimilar(
+        ideas,
+        shoppable
+          ? `Similar ${lane} picks to “${similarTo.name}” (with product pages where we found them).`
+          : nearHardCut
+            ? `Similar ${lane} picks to “${similarTo.name}” (Buy lookup skipped near the time limit — retry for more links).`
             : `Similar ${lane} picks to “${similarTo.name}”.`,
-          moreAvailable: true,
-        }),
-      };
+      );
     }
 
     // Thin briefs still use invent-with-clarify (no web_search waste).
