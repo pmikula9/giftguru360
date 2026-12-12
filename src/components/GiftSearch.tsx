@@ -53,6 +53,12 @@ const PRIMARY_PROGRESS_STEPS: Array<{ afterMs: number; label: string; detail: st
     label: "Almost there",
     detail: "Wrapping up the best matches we found. Thanks for waiting.",
   },
+  {
+    afterMs: 140_000,
+    label: "Finishing your list",
+    detail:
+      "Very specific gifts can take longer — returning ideas as soon as they’re ready.",
+  },
 ];
 
 const SIMILAR_PROGRESS_STEPS = [

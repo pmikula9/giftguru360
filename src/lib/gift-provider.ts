@@ -222,8 +222,30 @@ function aiFail(
   return detail ? { type: "fail", reason, detail } : { type: "fail", reason };
 }
 
+/**
+ * Soft wall-clock for the primary search→invent→verify pipeline.
+ * Route maxDuration is 180s — leave headroom so we return ideas instead of
+ * an empty host cut-off when niche invent + verify stack up.
+ */
+export const PIPELINE_SOFT_DEADLINE_MS = 150_000;
+
+/** Keep at least this much for a short verify (or skip verify if less remains). */
+const VERIFY_RESERVE_MS = 18_000;
+
+/** Minimum remaining time to attempt a last-chance invent after a miss. */
+const LAST_CHANCE_MIN_REMAINING_MS = 40_000;
+
+export function msUntilPipelineDeadline(
+  startedAtMs: number,
+  nowMs: number = Date.now(),
+  softDeadlineMs: number = PIPELINE_SOFT_DEADLINE_MS,
+): number {
+  return Math.max(0, softDeadlineMs - (nowMs - startedAtMs));
+}
+
 async function withFirstPageVerify(
   result: GiftSearchResult,
+  options?: { budgetMs?: number },
 ): Promise<GiftSearchResult> {
   if (result.status !== "results" || !result.ideas.length) return result;
   // Expand / Find similar stay invent-only (search-first is for primary results).
@@ -233,9 +255,11 @@ async function withFirstPageVerify(
   // First page already shoppable, or nothing left to look up.
   if (!missingBuy.length) return result;
   // Soft-fail open: verify attaches Buy only on strict title matches and
-  // never drops ideas. Cap is VERIFY_TIMEOUT_MS inside verify-products.
+  // never drops ideas. When budget is tight, skip so ideas still return.
   try {
-    const ideas = await verifyFirstPageProducts(result.ideas);
+    const ideas = await verifyFirstPageProducts(result.ideas, {
+      budgetMs: options?.budgetMs,
+    });
     return { ...result, ideas };
   } catch (error) {
     console.error("First-page PDP verify error", error);
@@ -997,13 +1021,16 @@ async function searchWithAi(
       if (!ideas.length) return { type: "fail", reason: "ai_empty" };
       return {
         type: "ok",
-        result: await withFirstPageVerify({
-          status: "results",
-          ideas,
-          parsed,
-          provider: "ai",
-          moreAvailable: true,
-        }),
+        result: await withFirstPageVerify(
+          {
+            status: "results",
+            ideas,
+            parsed,
+            provider: "ai",
+            moreAvailable: true,
+          },
+          { budgetMs: 55_000 },
+        ),
       };
     }
 
@@ -1016,6 +1043,9 @@ async function searchWithAi(
     // Never multi-angle after search.
     // Critical: invent aborts must NOT be swallowed into [] silently — that
     // masked live timeouts as ai_empty after PR #26.
+    // Soft deadline: niche searches used to stack invent timeout + last-chance
+    // + full verify past route maxDuration (180s) → empty timeout for shoppers.
+    const pipelineStartedAt = Date.now();
     const inventPromise = inventGapIdeasOutcome(
       apiKey,
       query,
@@ -1050,14 +1080,17 @@ async function searchWithAi(
       const shoppable = searched.length;
       return {
         type: "ok",
-        result: await withFirstPageVerify({
-          status: "results",
-          ideas,
-          parsed,
-          provider: "ai",
-          moreAvailable: true,
-          note: `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"} that fit this request.`,
-        }),
+        result: await withFirstPageVerify(
+          {
+            status: "results",
+            ideas,
+            parsed,
+            provider: "ai",
+            moreAvailable: true,
+            note: `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"} that fit this request.`,
+          },
+          { budgetMs: msUntilPipelineDeadline(pipelineStartedAt) },
+        ),
       };
     }
 
@@ -1094,25 +1127,38 @@ async function searchWithAi(
     }
 
     // Last chance: if search missed and parallel invent also came back empty
-    // (timeout/empty), try one fuller invent so rich searches still return ideas.
+    // (timeout/empty), try one fuller invent — only when the soft deadline
+    // still has room (niche invent timeouts used to burn the whole route).
     let lastChanceTimedOut = false;
     let lastChanceFail: AiUnavailableReason | undefined;
     let lastChanceDetail: string | undefined;
     if (!searched.length && !invented.length) {
-      const lastChance = await inventGapIdeasOutcome(
-        apiKey,
-        query,
-        parsed,
-        brief,
-        PAGE_SIZE,
-        tasteMemory,
-        [],
-        LAST_CHANCE_INVENT_TIMEOUT_MS,
-      );
-      invented = lastChance.ideas;
-      lastChanceTimedOut = lastChance.timedOut;
-      lastChanceFail = lastChance.failReason;
-      lastChanceDetail = lastChance.failDetail;
+      const remaining = msUntilPipelineDeadline(pipelineStartedAt);
+      if (remaining >= LAST_CHANCE_MIN_REMAINING_MS) {
+        const lastChanceBudget = Math.min(
+          LAST_CHANCE_INVENT_TIMEOUT_MS,
+          Math.max(MIN_INVENT_TIMEOUT_MS, remaining - VERIFY_RESERVE_MS),
+        );
+        const lastChance = await inventGapIdeasOutcome(
+          apiKey,
+          query,
+          parsed,
+          brief,
+          PAGE_SIZE,
+          tasteMemory,
+          [],
+          lastChanceBudget,
+        );
+        invented = lastChance.ideas;
+        lastChanceTimedOut = lastChance.timedOut;
+        lastChanceFail = lastChance.failReason;
+        lastChanceDetail = lastChance.failDetail;
+      } else {
+        console.warn(
+          "Skipping last-chance invent — pipeline budget too low after miss",
+          { remaining },
+        );
+      }
     }
 
     const merged = mergeSearchAndInvent(searched, invented, RESULT_POOL_SIZE);
@@ -1142,16 +1188,19 @@ async function searchWithAi(
     const shoppable = searched.length;
     return {
       type: "ok",
-      result: await withFirstPageVerify({
-        status: "results",
-        ideas,
-        parsed,
-        provider: "ai",
-        moreAvailable: true,
-        note: shoppable
-          ? `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"}; filled remaining slots with concrete ideas.`
-          : "Personalized ideas for this request (product pages were scarce — concrete fill-ins included).",
-      }),
+      result: await withFirstPageVerify(
+        {
+          status: "results",
+          ideas,
+          parsed,
+          provider: "ai",
+          moreAvailable: true,
+          note: shoppable
+            ? `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"}; filled remaining slots with concrete ideas.`
+            : "Personalized ideas for this request (product pages were scarce — concrete fill-ins included).",
+        },
+        { budgetMs: msUntilPipelineDeadline(pipelineStartedAt) },
+      ),
     };
   } catch (error) {
     console.error("AI gift search error", error);

@@ -29,7 +29,12 @@ import type {
  * the published host. Shoppers still see staged progress for longer waits;
  * empty search must not starve invent into "unavailable".
  */
-const SEARCH_TIMEOUT_MS = 45_000;
+/**
+ * Cap web_search so invent (parallel) keeps wall-clock room. Niche queries
+ * that hang near the old 45s ceiling stacked with invent+verify past the route
+ * limit — prefer a slightly earlier miss so invent can finish the list.
+ */
+const SEARCH_TIMEOUT_MS = 35_000;
 
 /** How many shoppable hits to aim for from web_search (invent fills the rest). */
 const SEARCH_TARGET_COUNT = 10;
