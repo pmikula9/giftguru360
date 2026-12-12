@@ -118,6 +118,31 @@ function parseGiftJson(text: string): { gifts?: SearchGiftRaw[]; ideas?: SearchG
   }
 }
 
+/** Walk tool/web_search payload branches for URL-like fields (not model JSON). */
+function walkToolUrls(
+  value: unknown,
+  add: (raw: unknown) => void,
+  depth = 0,
+): void {
+  if (depth > 8 || value == null) return;
+  if (typeof value === "string") {
+    if (/^https?:\/\//i.test(value)) add(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) walkToolUrls(entry, add, depth + 1);
+    return;
+  }
+  if (typeof value === "object") {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (/url|uri|href|link|source/i.test(key)) add(child);
+      // Skip deep walks into huge text blobs.
+      if (typeof child === "string" && child.length > 2_000) continue;
+      walkToolUrls(child, add, depth + 1);
+    }
+  }
+}
+
 /** Collect every URL the web_search tool reported as a source. */
 export function collectSearchSourceKeys(data: ResponsesPayload): Set<string> {
   const keys = new Set<string>();
@@ -133,6 +158,11 @@ export function collectSearchSourceKeys(data: ResponsesPayload): Set<string> {
     for (const source of item.sources || []) add(source.url);
     for (const part of item.content || []) {
       for (const ann of part.annotations || []) add(ann.url);
+    }
+    // Tool / web_search items sometimes nest sources under alternate shapes.
+    // Do not scrape the final assistant message body (that can hallucinate URLs).
+    if (item.type && item.type !== "message") {
+      walkToolUrls(item, add);
     }
   }
 
@@ -161,10 +191,16 @@ export function keepSearchShopGifts(
   options?: {
     poolSize?: number;
     avoidTitles?: string[];
+    /**
+     * When false, skip the source∩URL gate and keep clear PDPs only.
+     * Used only when the Responses payload omitted tool sources.
+     */
+    requireSourceMatch?: boolean;
   },
 ): GiftResultIdea[] {
   const poolSize = options?.poolSize ?? RESULT_POOL_SIZE;
   const avoidTitles = options?.avoidTitles ?? [];
+  const requireSourceMatch = options?.requireSourceMatch !== false;
   const seenKeys = new Set<string>();
   const out: GiftResultIdea[] = [];
 
@@ -182,7 +218,12 @@ export function keepSearchShopGifts(
     });
     if (!buy) continue;
     if (!isProductPage(buy.url)) continue;
-    if (!urlInSearchSources(buy.url, allowedSourceKeys)) continue;
+    if (
+      requireSourceMatch &&
+      !urlInSearchSources(buy.url, allowedSourceKeys)
+    ) {
+      continue;
+    }
 
     const key = urlKey(buy.url);
     if (!key || seenKeys.has(key)) continue;
@@ -355,12 +396,6 @@ export async function searchShopProducts(
 
     const data = (await response.json()) as ResponsesPayload;
     const sourceKeys = collectSearchSourceKeys(data);
-    if (!sourceKeys.size) {
-      console.warn("Search-first: no web_search sources — dropping model URLs");
-      // Soft open: if the model returned PDP-shaped URLs but sources were
-      // missing from the payload shape, still reject (invent fills gaps).
-      return [];
-    }
 
     const parsedJson = parseGiftJson(extractResponseText(data));
     const rawGifts = [
@@ -368,12 +403,26 @@ export async function searchShopProducts(
       ...(Array.isArray(parsedJson?.ideas) ? parsedJson!.ideas! : []),
     ].filter((g) => g && typeof g === "object");
 
+    // Prefer source∩PDP. If the tool payload omitted sources (a known shape
+    // miss), soft-keep only clear retailer product pages — still never invent
+    // URLs here; invent+verify fills remaining gaps without fake Buy links.
+    const requireSourceMatch = sourceKeys.size > 0;
+    if (!requireSourceMatch) {
+      console.warn(
+        "Search-first: no web_search sources — soft-keeping clear PDPs only",
+      );
+    }
+
     const kept = keepSearchShopGifts(rawGifts, sourceKeys, {
       poolSize: targetCount,
       avoidTitles: options.avoidTitles,
+      requireSourceMatch,
     });
     console.info(
-      `Search-first kept ${kept.length}/${rawGifts.length} PDPs from ${sourceKeys.size} sources`,
+      `Search-first kept ${kept.length}/${rawGifts.length} PDPs` +
+        (requireSourceMatch
+          ? ` from ${sourceKeys.size} sources`
+          : " (PDP soft-keep, no sources)"),
     );
     return kept;
   } catch (error) {

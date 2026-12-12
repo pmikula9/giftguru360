@@ -293,56 +293,72 @@ export function PersonDetail({ personId }: { personId: string }) {
               ) : (
                 <ul className="mt-6 grid list-none gap-4 p-0">
                   {gifts.map((gift, index) => {
-                    const hasBuy = Boolean(gift.buyUrl);
+                    const buyUrl = gift.buyUrl || null;
+                    const hasBuy = Boolean(buyUrl);
+                    const titleClass = hasBuy
+                      ? "font-[family-name:var(--font-fraunces)] text-xl text-foam"
+                      : "font-[family-name:var(--font-fraunces)] text-[1.35rem] leading-snug text-foam";
+                    const notesClass = hasBuy
+                      ? "mt-2 text-sm leading-relaxed text-text-muted"
+                      : "mt-3 text-[1.02rem] leading-relaxed text-foam/90";
                     return (
                     <li
                       key={gift.id}
                       className={
                         hasBuy
-                          ? "result-card fade p-5"
+                          ? "result-card result-card--shoppable fade p-5"
                           : "result-card result-card--idea fade p-5"
                       }
                       style={{ animationDelay: `${0.05 * index}s` }}
                     >
-                      <div className="flex gap-3.5">
-                        <GiftThumb imageUrl={gift.imageUrl} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-start justify-between gap-3">
-                            <h3
-                              className={
-                                hasBuy
-                                  ? "font-[family-name:var(--font-fraunces)] text-xl text-foam"
-                                  : "font-[family-name:var(--font-fraunces)] text-[1.35rem] leading-snug text-foam"
-                              }
-                            >
-                              {gift.title}
-                            </h3>
-                            {gift.priceApprox != null ? (
-                              <p className="shrink-0 font-medium text-champagne">
-                                ~{formatPrice(gift.priceApprox)}
-                              </p>
+                      {hasBuy && buyUrl ? (
+                        <a
+                          href={buyUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="result-card__buy-hit flex gap-3.5"
+                          aria-label={`Open product page for ${gift.title}`}
+                        >
+                          <GiftThumb imageUrl={gift.imageUrl} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <h3 className={titleClass}>{gift.title}</h3>
+                              {gift.priceApprox != null ? (
+                                <p className="shrink-0 font-medium text-champagne">
+                                  ~{formatPrice(gift.priceApprox)}
+                                </p>
+                              ) : null}
+                            </div>
+                            {gift.notes ? (
+                              <p className={notesClass}>{gift.notes}</p>
                             ) : null}
                           </div>
-                          {gift.notes ? (
-                            <p
-                              className={
-                                hasBuy
-                                  ? "mt-2 text-sm leading-relaxed text-text-muted"
-                                  : "mt-3 text-[1.02rem] leading-relaxed text-foam/90"
-                              }
-                            >
-                              {gift.notes}
-                            </p>
-                          ) : null}
-                          {!hasBuy ? (
+                        </a>
+                      ) : (
+                        <div className="flex gap-3.5">
+                          <GiftThumb imageUrl={gift.imageUrl} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <h3 className={titleClass}>{gift.title}</h3>
+                              {gift.priceApprox != null ? (
+                                <p className="shrink-0 font-medium text-champagne">
+                                  ~{formatPrice(gift.priceApprox)}
+                                </p>
+                              ) : null}
+                            </div>
+                            {gift.notes ? (
+                              <p className={notesClass}>{gift.notes}</p>
+                            ) : null}
                             <p className="idea-lookup-hint mt-3 text-sm text-mist">
                               Look up this idea — search the brand and product details above.
                             </p>
-                          ) : null}
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            {hasBuy ? (
+                          </div>
+                        </div>
+                      )}
+                      <div className="result-card__actions mt-4 flex flex-wrap gap-2">
+                            {hasBuy && buyUrl ? (
                               <a
-                                href={gift.buyUrl as string}
+                                href={buyUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="buy-link inline-flex h-10 items-center rounded-xl px-4 text-sm"
@@ -362,8 +378,6 @@ export function PersonDetail({ personId }: { personId: string }) {
                             >
                               Remove
                             </button>
-                          </div>
-                        </div>
                       </div>
                     </li>
                     );

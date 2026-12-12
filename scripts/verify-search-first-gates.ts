@@ -106,6 +106,28 @@ function main() {
   assert(collected.has("amazon.com/dp/B08LMHVVMT"), "collect amazon source");
   assert(collected.has("walmart.com/ip/999"), "collect walmart source");
 
+  // Soft-keep when tool sources are missing: clear PDPs only, never search URLs.
+  const softKept = keepSearchShopGifts(
+    [
+      {
+        name: "Soft PDP",
+        url: "https://www.amazon.com/dp/B08LMHVVMT",
+        storeName: "Amazon",
+      },
+      {
+        name: "Search dump",
+        url: "https://www.amazon.com/s?k=soft+pdp",
+      },
+    ],
+    new Set(),
+    { poolSize: 8, requireSourceMatch: false },
+  );
+  assert(softKept.length === 1, `soft-keep expected 1, got ${softKept.length}`);
+  assert(
+    softKept[0].url?.includes("B08LMHVVMT"),
+    "soft-keep should retain the PDP",
+  );
+
   console.log("OK: search-first PDP / source keep gates");
 }
 

@@ -10,6 +10,7 @@ import {
   type FeedbackVote,
   type TasteMemorySignal,
 } from "@/lib/feedback-signals";
+import { storeNameFromUrl } from "@/lib/buy-links";
 import { PAGE_SIZE } from "@/lib/pagination";
 import type { GiftResultIdea, GiftSearchResult } from "@/lib/types";
 
@@ -1075,60 +1076,79 @@ export function GiftSearch() {
 
                 <ul className="mt-8 grid list-none gap-4 p-0 sm:grid-cols-2">
                   {pageIdeas.map((idea, index) => {
-                    const hasBuy = Boolean(idea.url && idea.storeName);
+                    const buyUrl = idea.url || null;
+                    const hasBuy = Boolean(buyUrl);
+                    const storeLabel =
+                      idea.storeName ||
+                      (buyUrl ? storeNameFromUrl(buyUrl) : null) ||
+                      "the store";
+                    const titleClass = hasBuy
+                      ? "mt-2 font-[family-name:var(--font-fraunces)] text-xl leading-snug text-foam sm:text-2xl"
+                      : "mt-2 font-[family-name:var(--font-fraunces)] text-[1.35rem] leading-snug text-foam sm:text-[1.65rem]";
+                    const whyClass = hasBuy
+                      ? "mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]"
+                      : "mt-3 text-[1.02rem] leading-relaxed text-foam/90 sm:text-[1.05rem]";
                     return (
                     <li
                       key={`${idea.id}-${pageStart + index}`}
                       className={
                         hasBuy
-                          ? "result-card fade p-5 sm:p-6"
+                          ? "result-card result-card--shoppable fade p-5 sm:p-6"
                           : "result-card result-card--idea fade p-5 sm:p-6"
                       }
                       style={{ animationDelay: `${0.08 * index}s` }}
                     >
-                      <div className="flex gap-3.5 sm:gap-4">
-                        <ProductThumb imageUrl={idea.imageUrl} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-start justify-between gap-3">
-                            <p className="text-xs tracking-[0.14em] text-sage uppercase">
-                              {idea.category}
-                            </p>
-                            <p className="shrink-0 font-medium text-champagne">
-                              ~{formatPrice(idea.priceApprox)}
-                            </p>
+                      {hasBuy && buyUrl ? (
+                        <a
+                          href={buyUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="result-card__buy-hit flex gap-3.5 sm:gap-4"
+                          aria-label={`Open product page for ${idea.name} at ${storeLabel}`}
+                        >
+                          <ProductThumb imageUrl={idea.imageUrl} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="text-xs tracking-[0.14em] text-sage uppercase">
+                                {idea.category}
+                              </p>
+                              <p className="shrink-0 font-medium text-champagne">
+                                ~{formatPrice(idea.priceApprox)}
+                              </p>
+                            </div>
+                            <h3 className={titleClass}>{idea.name}</h3>
+                            <p className={whyClass}>{idea.whyItFits}</p>
                           </div>
-                          <h3
-                            className={
-                              hasBuy
-                                ? "mt-2 font-[family-name:var(--font-fraunces)] text-xl leading-snug text-foam sm:text-2xl"
-                                : "mt-2 font-[family-name:var(--font-fraunces)] text-[1.35rem] leading-snug text-foam sm:text-[1.65rem]"
-                            }
-                          >
-                            {idea.name}
-                          </h3>
-                          <p
-                            className={
-                              hasBuy
-                                ? "mt-2 text-[0.95rem] leading-relaxed text-text-muted sm:text-[0.98rem]"
-                                : "mt-3 text-[1.02rem] leading-relaxed text-foam/90 sm:text-[1.05rem]"
-                            }
-                          >
-                            {idea.whyItFits}
-                          </p>
-                          {!hasBuy ? (
+                        </a>
+                      ) : (
+                        <div className="flex gap-3.5 sm:gap-4">
+                          <ProductThumb imageUrl={idea.imageUrl} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="text-xs tracking-[0.14em] text-sage uppercase">
+                                {idea.category}
+                              </p>
+                              <p className="shrink-0 font-medium text-champagne">
+                                ~{formatPrice(idea.priceApprox)}
+                              </p>
+                            </div>
+                            <h3 className={titleClass}>{idea.name}</h3>
+                            <p className={whyClass}>{idea.whyItFits}</p>
                             <p className="idea-lookup-hint mt-3 text-sm text-mist">
                               Look up this idea — search the brand and product details above.
                             </p>
-                          ) : null}
-                          <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                            {hasBuy ? (
+                          </div>
+                        </div>
+                      )}
+                      <div className="result-card__actions mt-4 flex flex-wrap items-center gap-2.5">
+                            {hasBuy && buyUrl ? (
                               <a
-                                href={idea.url as string}
+                                href={buyUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="buy-link inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium"
                               >
-                                Buy at {idea.storeName}
+                                Buy at {storeLabel}
                                 <span aria-hidden="true">↗</span>
                               </a>
                             ) : null}
@@ -1228,8 +1248,6 @@ export function GiftSearch() {
                                 </div>
                               );
                             })()}
-                          </div>
-                        </div>
                       </div>
                     </li>
                     );
