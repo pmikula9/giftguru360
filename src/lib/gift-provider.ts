@@ -20,6 +20,10 @@ import {
 } from "./personalize";
 import { searchShopProducts } from "./search-products";
 import {
+  PIPELINE_SOFT_DEADLINE_MS as SHARED_PIPELINE_SOFT_DEADLINE_MS,
+  SIMILAR_PIPELINE_SOFT_DEADLINE_MS as SHARED_SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
+} from "./search-duration";
+import {
   buildSimilarSeedBrief,
   filterOutSeedMatches,
   filterToSameGenre,
@@ -67,7 +71,8 @@ import { verifyFirstPageProducts } from "./verify-products";
  * endless hang. With low reasoning effort, invent normally finishes in seconds;
  * keep headroom for multi-angle + transient slowdowns without waiting minutes.
  */
-const GROK_CHAT_TIMEOUT_MS = 90_000;
+/** Invent/chat ceiling — raised so detailed hunts can finish under the long soft wall. */
+const GROK_CHAT_TIMEOUT_MS = 120_000;
 
 /** Default low: grok-4.7 otherwise reasons at "high" and invent can take minutes. */
 type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
@@ -222,12 +227,8 @@ function aiFail(
   return detail ? { type: "fail", reason, detail } : { type: "fail", reason };
 }
 
-/**
- * Soft wall-clock for the primary search→invent→verify pipeline.
- * Route maxDuration is 300s — leave a little headroom for the response, but
- * do not cut niche searches short: prefer finishing invent + Buy verify.
- */
-export const PIPELINE_SOFT_DEADLINE_MS = 280_000;
+/** Soft wall for primary search→invent→verify (see search-duration.ts). */
+export const PIPELINE_SOFT_DEADLINE_MS = SHARED_PIPELINE_SOFT_DEADLINE_MS;
 
 /** Reserve for Buy verify after invent / last-chance (keep verify in the plan). */
 const VERIFY_RESERVE_MS = 55_000;
@@ -238,12 +239,9 @@ const VERIFY_RESERVE_MS = 55_000;
  */
 const LAST_CHANCE_MIN_REMAINING_MS = 70_000;
 
-/**
- * Find similar uses the same soft wall as primary (route maxDuration 300s).
- * Prefer finishing invent + Buy verify over cutting the search short; only
- * soft-fail verify near the hard host cut-off.
- */
-export const SIMILAR_PIPELINE_SOFT_DEADLINE_MS = PIPELINE_SOFT_DEADLINE_MS;
+/** Find similar shares the primary soft wall — do not cut short. */
+export const SIMILAR_PIPELINE_SOFT_DEADLINE_MS =
+  SHARED_SIMILAR_PIPELINE_SOFT_DEADLINE_MS;
 
 export function msUntilPipelineDeadline(
   startedAtMs: number,
@@ -764,7 +762,7 @@ const INVENT_TIMEOUT_MS = GROK_CHAT_TIMEOUT_MS;
 const MIN_INVENT_TIMEOUT_MS = 12_000;
 
 /** Last-chance invent after parallel miss — needs real headroom, not a stub. */
-const LAST_CHANCE_INVENT_TIMEOUT_MS = 75_000;
+const LAST_CHANCE_INVENT_TIMEOUT_MS = 90_000;
 
 type InventOutcome = {
   ideas: GiftResultIdea[];
@@ -1186,7 +1184,7 @@ async function searchWithAi(
     // Never multi-angle after search.
     // Critical: invent aborts must NOT be swallowed into [] silently — that
     // masked live timeouts as ai_empty after PR #26.
-    // Soft deadline tracks remaining room under route maxDuration (300s).
+    // Soft deadline tracks remaining room under route maxDuration (see search-duration).
     // Niche searches are allowed to run long — we still finish invent + Buy verify.
     const pipelineStartedAt = Date.now();
     const inventPromise = inventGapIdeasOutcome(

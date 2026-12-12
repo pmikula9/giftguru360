@@ -13,14 +13,15 @@ import {
 import { allowGiftSearch } from "@/lib/gift-rate-limit";
 import { giftProvider } from "@/lib/gift-provider";
 import { getPersonForOwner, trimField } from "@/lib/people";
+import { GIFTS_ROUTE_MAX_DURATION_SEC } from "@/lib/search-duration";
 import type { SimilarGiftSeed } from "@/lib/types";
 
 /**
- * Search-first (web_search) + invent + Buy verify can take several minutes on
+ * Search-first (web_search) + invent + Buy verify can take many minutes on
  * very specific niche requests. Prefer finishing the full pipeline (including
  * Buy lookup) over cutting short. UI shows ongoing progress while we work.
  */
-export const maxDuration = 300;
+export const maxDuration = GIFTS_ROUTE_MAX_DURATION_SEC;
 
 function parseSimilarTo(raw: unknown): SimilarGiftSeed | undefined {
   if (!raw || typeof raw !== "object") return undefined;
