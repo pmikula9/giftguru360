@@ -4,6 +4,7 @@
 import {
   msUntilPipelineDeadline,
   PIPELINE_SOFT_DEADLINE_MS,
+  SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
 } from "../src/lib/gift-provider";
 import { planVerifyPasses } from "../src/lib/verify-products";
 
@@ -25,6 +26,28 @@ function main() {
   assert(
     msUntilPipelineDeadline(started, started + 400_000) === 0,
     "clamped at 0 past deadline",
+  );
+  assert(
+    SIMILAR_PIPELINE_SOFT_DEADLINE_MS < PIPELINE_SOFT_DEADLINE_MS,
+    "Find similar soft wall is tighter than primary",
+  );
+  assert(
+    msUntilPipelineDeadline(
+      started,
+      started + 100_000,
+      SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
+    ) === SIMILAR_PIPELINE_SOFT_DEADLINE_MS - 100_000,
+    "similar remaining after 100s",
+  );
+  assert(
+    planVerifyPasses(
+      msUntilPipelineDeadline(
+        started,
+        started + SIMILAR_PIPELINE_SOFT_DEADLINE_MS - 5_000,
+        SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
+      ),
+    ).skip,
+    "similar near soft wall skips Buy verify",
   );
 
   const skip = planVerifyPasses(8_000);

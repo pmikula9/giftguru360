@@ -238,6 +238,23 @@ const VERIFY_RESERVE_MS = 55_000;
  */
 const LAST_CHANCE_MIN_REMAINING_MS = 70_000;
 
+/**
+ * Find similar stacks search + invent + verify. Published hosts often cut the
+ * HTTP request before the full primary niche budget — finish (or soft-fail
+ * verify) under this softer wall so the client gets ideas instead of a
+ * connection drop.
+ */
+export const SIMILAR_PIPELINE_SOFT_DEADLINE_MS = 110_000;
+
+/** Shorter invent ceiling for Find similar (still parallel with search). */
+const SIMILAR_INVENT_TIMEOUT_MS = 55_000;
+
+/** Cap Find similar web_search so invent/verify still have room. */
+const SIMILAR_SEARCH_TIMEOUT_MS = 32_000;
+
+/** Keep a little room for Buy verify after similar invent/search. */
+const SIMILAR_VERIFY_RESERVE_MS = 22_000;
+
 export function msUntilPipelineDeadline(
   startedAtMs: number,
   nowMs: number = Date.now(),
@@ -956,12 +973,32 @@ async function searchWithAi(
 
   try {
     if (similarTo) {
-      // Find similar: same pipeline as primary search — shoppable PDPs first,
-      // invent fill-ins second, then first-page Buy verify. Genre stays locked.
+      // Find similar: search + invent + optional Buy verify, under a softer
+      // deadline so published hosts return ideas instead of dropping the socket.
       const genre = resolveGenreSignature(similarTo);
       const lane =
         genre.productType || similarTo.category || genre.category || "nearby";
       const similarBrief = buildPersonalizationBrief(parsed);
+      const pipelineStartedAt = Date.now();
+      const similarRemaining = () =>
+        msUntilPipelineDeadline(
+          pipelineStartedAt,
+          Date.now(),
+          SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
+        );
+
+      const inventBudget = Math.max(
+        MIN_INVENT_TIMEOUT_MS,
+        Math.min(
+          SIMILAR_INVENT_TIMEOUT_MS,
+          similarRemaining() - SIMILAR_VERIFY_RESERVE_MS,
+        ),
+      );
+      const searchBudget = Math.max(
+        8_000,
+        Math.min(SIMILAR_SEARCH_TIMEOUT_MS, similarRemaining() - 8_000),
+      );
+
       const inventPromise = (async (): Promise<InventOutcome> => {
         try {
           const config = resolveGrokConfig(apiKey, 0.65, 4500);
@@ -979,7 +1016,7 @@ async function searchWithAi(
               tasteMemory,
               { forSimilar: true },
             ),
-            INVENT_TIMEOUT_MS,
+            inventBudget,
           );
           if (!json) {
             return { ideas: [], timedOut: false, failReason: "ai_empty" };
@@ -1018,6 +1055,7 @@ async function searchWithAi(
           tasteMemory,
           targetCount: Math.min(RESULT_POOL_SIZE, PAGE_SIZE + 2),
           avoidTitles: [similarTo.name],
+          timeoutMs: searchBudget,
         });
         searched = filterToSameGenre(
           filterOutSeedMatches(searched, similarTo),
@@ -1028,23 +1066,39 @@ async function searchWithAi(
         searched = [];
       }
 
-      if (searched.length >= PAGE_SIZE) {
-        const ideas = shapeIdeasForQuery(searched, parsed, shapeOpts);
+      const finishSimilar = async (
+        ideas: GiftResultIdea[],
+        note: string,
+      ): Promise<AiAttempt> => {
         if (!ideas.length) return { type: "fail", reason: "ai_empty" };
+        const verifyBudget = similarRemaining();
+        // Soft-fail verify when the soft wall is nearly gone — return ideas.
         return {
           type: "ok",
-          result: await withFirstPageVerify({
-            status: "results",
-            ideas,
-            parsed,
-            provider: "ai",
-            similarTo: { id: similarTo.id, name: similarTo.name },
-            note: `Similar ${lane} picks to “${similarTo.name}”.`,
-            moreAvailable: true,
-          }),
+          result: await withFirstPageVerify(
+            {
+              status: "results",
+              ideas,
+              parsed,
+              provider: "ai",
+              similarTo: { id: similarTo.id, name: similarTo.name },
+              note,
+              moreAvailable: true,
+            },
+            { budgetMs: verifyBudget },
+          ),
         };
+      };
+
+      if (searched.length >= PAGE_SIZE) {
+        const ideas = shapeIdeasForQuery(searched, parsed, shapeOpts);
+        return finishSimilar(
+          ideas,
+          `Similar ${lane} picks to “${similarTo.name}”.`,
+        );
       }
 
+      // Invent already capped by inventBudget; await it, then soft-fail verify.
       const inventOutcome = await inventPromise;
       if (
         !searched.length &&
@@ -1073,22 +1127,16 @@ async function searchWithAi(
         parsed,
         shapeOpts,
       );
-      if (!ideas.length) return { type: "fail", reason: "ai_empty" };
       const shoppable = ideas.filter((idea) => Boolean(idea.url)).length;
-      return {
-        type: "ok",
-        result: await withFirstPageVerify({
-          status: "results",
-          ideas,
-          parsed,
-          provider: "ai",
-          similarTo: { id: similarTo.id, name: similarTo.name },
-          note: shoppable
-            ? `Similar ${lane} picks to “${similarTo.name}” (with product pages where we found them).`
+      const verifyBudget = similarRemaining();
+      return finishSimilar(
+        ideas,
+        shoppable
+          ? `Similar ${lane} picks to “${similarTo.name}” (with product pages where we found them).`
+          : verifyBudget < 10_000
+            ? `Similar ${lane} picks to “${similarTo.name}” (Buy lookup skipped to finish in time — retry for more links).`
             : `Similar ${lane} picks to “${similarTo.name}”.`,
-          moreAvailable: true,
-        }),
-      };
+      );
     }
 
     // Thin briefs still use invent-with-clarify (no web_search waste).

@@ -80,20 +80,36 @@ const SIMILAR_PROGRESS_STEPS = [
     detail: "Staying in the same genre as the idea you picked.",
   },
   {
-    afterMs: 12_000,
+    afterMs: 8_000,
     label: "Narrowing the lane",
     detail: "Looking for nearby alternatives — not the same item.",
   },
   {
-    afterMs: 35_000,
-    label: "Still searching",
-    detail: "Similar picks can take a little longer. Still working.",
+    afterMs: 22_000,
+    label: "Searching product pages",
+    detail: "Checking retailers for buyable matches in this genre.",
   },
   {
-    afterMs: 70_000,
-    label: "Still working on similar picks",
-    detail: "In progress — keeping the same genre while we dig for more.",
+    afterMs: 45_000,
+    label: "Still searching",
+    detail: "Similar picks can take a couple of minutes. Still working.",
   },
+  {
+    afterMs: 75_000,
+    label: "Shaping similar ideas",
+    detail: "Filling gaps with nearby alternatives — hang tight.",
+  },
+  {
+    afterMs: 100_000,
+    label: "Still working on similar picks",
+    detail: "In progress — keeping the same genre while we finish Buy checks.",
+  },
+];
+
+const SIMILAR_LATE_WIP_DETAILS = [
+  "Still working — similar gifts often need an extra pass.",
+  "Not stuck: still matching the same genre and product pages.",
+  "Hang tight — wrapping similar picks so the connection doesn’t drop.",
 ];
 
 const EXPAND_PROGRESS_STEPS = [
@@ -131,17 +147,29 @@ function formatElapsedClock(elapsedMs: number): string {
 /** Client wait aligned under server maxDuration (300s) so long niche searches aren't cut early. */
 const SEARCH_CLIENT_TIMEOUT_MS = 290_000;
 
-function searchWaitErrorMessage(error: unknown, elapsedMs: number): string {
+function searchWaitErrorMessage(
+  error: unknown,
+  elapsedMs: number,
+  mode: SearchProgressMode = "primary",
+): string {
   const name =
     error && typeof error === "object" && "name" in error
       ? String((error as { name: unknown }).name)
       : "";
   const isAbort = name === "AbortError" || name === "TimeoutError";
-  if (isAbort || elapsedMs >= 120_000) {
-    return "That specific search was still working when we lost the connection. Try again — detailed gift hunts can take a few minutes.";
+  // Find similar often dies mid-flight on host/proxy cut — treat moderate waits
+  // as WIP, not a plain connection failure.
+  const longFloor = mode === "similar" ? 8_000 : 45_000;
+  const veryLongFloor = mode === "similar" ? 40_000 : 120_000;
+  if (isAbort || elapsedMs >= veryLongFloor) {
+    return mode === "similar"
+      ? "Find similar was still working when we lost the connection. Try again — nearby picks can take a couple of minutes."
+      : "That specific search was still working when we lost the connection. Try again — detailed gift hunts can take a few minutes.";
   }
-  if (elapsedMs >= 45_000) {
-    return "We were still searching when the connection dropped. Give it another try — this wasn’t a quick miss.";
+  if (elapsedMs >= longFloor) {
+    return mode === "similar"
+      ? "We were still finding similar gifts when the connection dropped. Give it another try — this wasn’t a quick miss."
+      : "We were still searching when the connection dropped. Give it another try — this wasn’t a quick miss.";
   }
   return "Couldn’t reach GiftGuru360 — check your connection and try again.";
 }
@@ -155,6 +183,7 @@ function giftsHttpErrorMessage(
   response: Response,
   data: { error?: string; reason?: string } | null,
   elapsedMs: number,
+  mode: SearchProgressMode = "primary",
 ): string {
   const raw = (data?.error || data?.reason || "").trim();
   const lower = raw.toLowerCase();
@@ -179,10 +208,12 @@ function giftsHttpErrorMessage(
     response.status === 408 ||
     response.status === 499
   ) {
-    if (elapsedMs >= 45_000) {
+    const longFloor = mode === "similar" ? 8_000 : 45_000;
+    if (elapsedMs >= longFloor) {
       return searchWaitErrorMessage(
         { name: "TimeoutError" },
         elapsedMs,
+        mode,
       );
     }
     return data?.error && !isOpaqueErrorCode(data.error)
@@ -286,6 +317,12 @@ function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
     const tick = Math.floor((elapsedMs - lastStepAt) / 18_000);
     detail =
       PRIMARY_LATE_WIP_DETAILS[tick % PRIMARY_LATE_WIP_DETAILS.length] ||
+      current.detail;
+  }
+  if (mode === "similar" && pastLastStep && SIMILAR_LATE_WIP_DETAILS.length) {
+    const tick = Math.floor((elapsedMs - lastStepAt) / 16_000);
+    detail =
+      SIMILAR_LATE_WIP_DETAILS[tick % SIMILAR_LATE_WIP_DETAILS.length] ||
       current.detail;
   }
 
@@ -526,6 +563,7 @@ export function GiftSearch() {
     });
 
     const waitStarted = Date.now();
+    const waitMode: SearchProgressMode = similarTo ? "similar" : "primary";
     const controller = new AbortController();
     const killTimer = window.setTimeout(
       () => controller.abort(),
@@ -574,8 +612,13 @@ export function GiftSearch() {
                 response,
                 null,
                 Date.now() - waitStarted,
+                waitMode,
               )
-            : searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+            : searchWaitErrorMessage(
+                parseError,
+                Date.now() - waitStarted,
+                waitMode,
+              ),
         );
         return;
       }
@@ -584,7 +627,12 @@ export function GiftSearch() {
         setResult(null);
         setPage(1);
         setError(
-          giftsHttpErrorMessage(response, data, Date.now() - waitStarted),
+          giftsHttpErrorMessage(
+            response,
+            data,
+            Date.now() - waitStarted,
+            waitMode,
+          ),
         );
         return;
       }
@@ -657,7 +705,9 @@ export function GiftSearch() {
     } catch (error) {
       setResult(null);
       setPage(1);
-      setError(searchWaitErrorMessage(error, Date.now() - waitStarted));
+      setError(
+        searchWaitErrorMessage(error, Date.now() - waitStarted, waitMode),
+      );
     } finally {
       window.clearTimeout(killTimer);
       setLoading(false);
