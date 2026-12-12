@@ -92,7 +92,7 @@ const SIMILAR_PROGRESS_STEPS = [
   {
     afterMs: 45_000,
     label: "Still searching",
-    detail: "Similar picks can take a couple of minutes. Still working.",
+    detail: "Similar picks can take a few minutes on purpose. Still working.",
   },
   {
     afterMs: 75_000,
@@ -100,16 +100,27 @@ const SIMILAR_PROGRESS_STEPS = [
     detail: "Filling gaps with nearby alternatives — hang tight.",
   },
   {
-    afterMs: 100_000,
-    label: "Still working on similar picks",
-    detail: "In progress — keeping the same genre while we finish Buy checks.",
+    afterMs: 120_000,
+    label: "Checking more retailers",
+    detail: "Still in the same genre — digging for more product pages.",
+  },
+  {
+    afterMs: 180_000,
+    label: "Confirming buyable matches",
+    detail: "Attaching real product links where we can. Still in progress.",
+  },
+  {
+    afterMs: 240_000,
+    label: "Finishing a thorough pass",
+    detail: "Almost done — Find similar gets the same long look as a full search.",
   },
 ];
 
 const SIMILAR_LATE_WIP_DETAILS = [
   "Still working — similar gifts often need an extra pass.",
   "Not stuck: still matching the same genre and product pages.",
-  "Hang tight — wrapping similar picks so the connection doesn’t drop.",
+  "Hang tight — finishing invent + buy-link checks for nearby picks.",
+  "In progress: preferring real product pages over rushing an empty result.",
 ];
 
 const EXPAND_PROGRESS_STEPS = [
@@ -147,6 +158,9 @@ function formatElapsedClock(elapsedMs: number): string {
 /** Client wait aligned under server maxDuration (300s) so long niche searches aren't cut early. */
 const SEARCH_CLIENT_TIMEOUT_MS = 290_000;
 
+/** Only a near-instant drop counts as a real connection blip. */
+const SHORT_NETWORK_BLIP_MS = 8_000;
+
 function searchWaitErrorMessage(
   error: unknown,
   elapsedMs: number,
@@ -157,21 +171,19 @@ function searchWaitErrorMessage(
       ? String((error as { name: unknown }).name)
       : "";
   const isAbort = name === "AbortError" || name === "TimeoutError";
-  // Find similar often dies mid-flight on host/proxy cut — treat moderate waits
-  // as WIP, not a plain connection failure.
-  const longFloor = mode === "similar" ? 8_000 : 45_000;
-  const veryLongFloor = mode === "similar" ? 40_000 : 120_000;
-  if (isAbort || elapsedMs >= veryLongFloor) {
-    return mode === "similar"
-      ? "Find similar was still working when we lost the connection. Try again — nearby picks can take a couple of minutes."
-      : "That specific search was still working when we lost the connection. Try again — detailed gift hunts can take a few minutes.";
+  // Never show “check your connection” after a long WIP wait — that was just
+  // a thorough search/Find similar that got interrupted.
+  if (!isAbort && elapsedMs < SHORT_NETWORK_BLIP_MS) {
+    return "Couldn’t reach GiftGuru360 — check your connection and try again.";
   }
-  if (elapsedMs >= longFloor) {
-    return mode === "similar"
-      ? "We were still finding similar gifts when the connection dropped. Give it another try — this wasn’t a quick miss."
-      : "We were still searching when the connection dropped. Give it another try — this wasn’t a quick miss.";
+  if (mode === "similar") {
+    return isAbort || elapsedMs >= 90_000
+      ? "Find similar was still working when we were cut off. Try again — nearby picks can take a few minutes."
+      : "We were still finding similar gifts when the request stopped. Give it another try — this wasn’t a quick miss.";
   }
-  return "Couldn’t reach GiftGuru360 — check your connection and try again.";
+  return isAbort || elapsedMs >= 120_000
+    ? "That specific search was still working when we were cut off. Try again — detailed gift hunts can take a few minutes."
+    : "We were still searching when the request stopped. Give it another try — this wasn’t a quick miss.";
 }
 
 /** Gate/API sometimes returns snake_case codes — never show those raw. */
@@ -208,8 +220,7 @@ function giftsHttpErrorMessage(
     response.status === 408 ||
     response.status === 499
   ) {
-    const longFloor = mode === "similar" ? 8_000 : 45_000;
-    if (elapsedMs >= longFloor) {
+    if (elapsedMs >= SHORT_NETWORK_BLIP_MS) {
       return searchWaitErrorMessage(
         { name: "TimeoutError" },
         elapsedMs,

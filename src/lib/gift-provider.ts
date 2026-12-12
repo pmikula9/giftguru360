@@ -239,21 +239,11 @@ const VERIFY_RESERVE_MS = 55_000;
 const LAST_CHANCE_MIN_REMAINING_MS = 70_000;
 
 /**
- * Find similar stacks search + invent + verify. Published hosts often cut the
- * HTTP request before the full primary niche budget — finish (or soft-fail
- * verify) under this softer wall so the client gets ideas instead of a
- * connection drop.
+ * Find similar uses the same soft wall as primary (route maxDuration 300s).
+ * Prefer finishing invent + Buy verify over cutting the search short; only
+ * soft-fail verify near the hard host cut-off.
  */
-export const SIMILAR_PIPELINE_SOFT_DEADLINE_MS = 110_000;
-
-/** Shorter invent ceiling for Find similar (still parallel with search). */
-const SIMILAR_INVENT_TIMEOUT_MS = 55_000;
-
-/** Cap Find similar web_search so invent/verify still have room. */
-const SIMILAR_SEARCH_TIMEOUT_MS = 32_000;
-
-/** Keep a little room for Buy verify after similar invent/search. */
-const SIMILAR_VERIFY_RESERVE_MS = 22_000;
+export const SIMILAR_PIPELINE_SOFT_DEADLINE_MS = PIPELINE_SOFT_DEADLINE_MS;
 
 export function msUntilPipelineDeadline(
   startedAtMs: number,
@@ -973,8 +963,8 @@ async function searchWithAi(
 
   try {
     if (similarTo) {
-      // Find similar: search + invent + optional Buy verify, under a softer
-      // deadline so published hosts return ideas instead of dropping the socket.
+      // Find similar: same long budget as primary — search + invent + Buy verify.
+      // Soft-fail verify only near the hard host cut-off; prefer finishing.
       const genre = resolveGenreSignature(similarTo);
       const lane =
         genre.productType || similarTo.category || genre.category || "nearby";
@@ -987,16 +977,10 @@ async function searchWithAi(
           SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
         );
 
+      // Full invent window unless we're already near the soft wall.
       const inventBudget = Math.max(
         MIN_INVENT_TIMEOUT_MS,
-        Math.min(
-          SIMILAR_INVENT_TIMEOUT_MS,
-          similarRemaining() - SIMILAR_VERIFY_RESERVE_MS,
-        ),
-      );
-      const searchBudget = Math.max(
-        8_000,
-        Math.min(SIMILAR_SEARCH_TIMEOUT_MS, similarRemaining() - 8_000),
+        Math.min(INVENT_TIMEOUT_MS, similarRemaining() - VERIFY_RESERVE_MS),
       );
 
       const inventPromise = (async (): Promise<InventOutcome> => {
@@ -1048,6 +1032,7 @@ async function searchWithAi(
 
       let searched: GiftResultIdea[] = [];
       try {
+        // Full product-page search window (same as primary); no early cut.
         searched = await searchShopProducts({
           query: buildSimilarSearchQuery(query, similarTo),
           parsed,
@@ -1055,7 +1040,6 @@ async function searchWithAi(
           tasteMemory,
           targetCount: Math.min(RESULT_POOL_SIZE, PAGE_SIZE + 2),
           avoidTitles: [similarTo.name],
-          timeoutMs: searchBudget,
         });
         searched = filterToSameGenre(
           filterOutSeedMatches(searched, similarTo),
@@ -1071,8 +1055,7 @@ async function searchWithAi(
         note: string,
       ): Promise<AiAttempt> => {
         if (!ideas.length) return { type: "fail", reason: "ai_empty" };
-        const verifyBudget = similarRemaining();
-        // Soft-fail verify when the soft wall is nearly gone — return ideas.
+        // budgetMs lets verify skip only when remaining < ~10s (hard cut-off).
         return {
           type: "ok",
           result: await withFirstPageVerify(
@@ -1085,7 +1068,7 @@ async function searchWithAi(
               note,
               moreAvailable: true,
             },
-            { budgetMs: verifyBudget },
+            { budgetMs: similarRemaining() },
           ),
         };
       };
@@ -1098,7 +1081,6 @@ async function searchWithAi(
         );
       }
 
-      // Invent already capped by inventBudget; await it, then soft-fail verify.
       const inventOutcome = await inventPromise;
       if (
         !searched.length &&
@@ -1128,13 +1110,13 @@ async function searchWithAi(
         shapeOpts,
       );
       const shoppable = ideas.filter((idea) => Boolean(idea.url)).length;
-      const verifyBudget = similarRemaining();
+      const nearHardCut = similarRemaining() < 10_000;
       return finishSimilar(
         ideas,
         shoppable
           ? `Similar ${lane} picks to “${similarTo.name}” (with product pages where we found them).`
-          : verifyBudget < 10_000
-            ? `Similar ${lane} picks to “${similarTo.name}” (Buy lookup skipped to finish in time — retry for more links).`
+          : nearHardCut
+            ? `Similar ${lane} picks to “${similarTo.name}” (Buy lookup skipped near the time limit — retry for more links).`
             : `Similar ${lane} picks to “${similarTo.name}”.`,
       );
     }

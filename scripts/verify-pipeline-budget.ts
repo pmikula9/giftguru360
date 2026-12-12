@@ -28,8 +28,8 @@ function main() {
     "clamped at 0 past deadline",
   );
   assert(
-    SIMILAR_PIPELINE_SOFT_DEADLINE_MS < PIPELINE_SOFT_DEADLINE_MS,
-    "Find similar soft wall is tighter than primary",
+    SIMILAR_PIPELINE_SOFT_DEADLINE_MS === PIPELINE_SOFT_DEADLINE_MS,
+    "Find similar soft wall matches primary (do not cut short)",
   );
   assert(
     msUntilPipelineDeadline(
@@ -40,6 +40,16 @@ function main() {
     "similar remaining after 100s",
   );
   assert(
+    !planVerifyPasses(
+      msUntilPipelineDeadline(
+        started,
+        started + 140_000,
+        SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
+      ),
+    ).skip,
+    "similar mid-pipeline still runs Buy verify",
+  );
+  assert(
     planVerifyPasses(
       msUntilPipelineDeadline(
         started,
@@ -47,7 +57,7 @@ function main() {
         SIMILAR_PIPELINE_SOFT_DEADLINE_MS,
       ),
     ).skip,
-    "similar near soft wall skips Buy verify",
+    "similar skips Buy verify only near hard cut-off",
   );
 
   const skip = planVerifyPasses(8_000);
