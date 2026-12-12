@@ -128,6 +128,85 @@ function formatElapsedClock(elapsedMs: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
+/** Client wait aligned under server maxDuration (300s) so long niche searches aren't cut early. */
+const SEARCH_CLIENT_TIMEOUT_MS = 290_000;
+
+function searchWaitErrorMessage(error: unknown, elapsedMs: number): string {
+  const name =
+    error && typeof error === "object" && "name" in error
+      ? String((error as { name: unknown }).name)
+      : "";
+  const isAbort = name === "AbortError" || name === "TimeoutError";
+  if (isAbort || elapsedMs >= 120_000) {
+    return "That specific search was still working when we lost the connection. Try again — detailed gift hunts can take a few minutes.";
+  }
+  if (elapsedMs >= 45_000) {
+    return "We were still searching when the connection dropped. Give it another try — this wasn’t a quick miss.";
+  }
+  return "Couldn’t reach GiftGuru360 — check your connection and try again.";
+}
+
+/** Moving gift box so waiting for invent/search clearly feels in progress. */
+function SearchingGiftBox() {
+  return (
+    <div className="gift-loader" aria-hidden="true">
+      <div className="gift-loader__bob">
+        <svg
+          className="gift-loader__svg"
+          viewBox="0 0 64 64"
+          width="56"
+          height="56"
+          fill="none"
+        >
+          <rect
+            className="gift-loader__box"
+            x="10"
+            y="28"
+            width="44"
+            height="28"
+            rx="4"
+            fill="currentColor"
+          />
+          <rect
+            className="gift-loader__lid"
+            x="8"
+            y="20"
+            width="48"
+            height="10"
+            rx="3"
+            fill="currentColor"
+          />
+          <rect
+            className="gift-loader__ribbon-v"
+            x="29"
+            y="20"
+            width="6"
+            height="36"
+            rx="1.5"
+            fill="var(--champagne)"
+          />
+          <rect
+            className="gift-loader__ribbon-h"
+            x="10"
+            y="34"
+            width="44"
+            height="6"
+            rx="1.5"
+            fill="var(--champagne)"
+          />
+          <path
+            className="gift-loader__bow"
+            d="M32 20c-4-6-12-7-14-3 3 1 7 3 14 3 7 0 11-2 14-3-2-4-10-3-14 3Z"
+            fill="var(--champagne)"
+          />
+        </svg>
+      </div>
+      <span className="gift-loader__spark gift-loader__spark--a" />
+      <span className="gift-loader__spark gift-loader__spark--b" />
+    </div>
+  );
+}
+
 function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const steps = progressStepsFor(mode);
@@ -206,7 +285,7 @@ function SearchProgressStatus({
       aria-live="polite"
       aria-busy="true"
     >
-      <div className="search-progress__pulse" aria-hidden="true" />
+      <SearchingGiftBox />
       <div className="min-w-0 flex-1">
         <p className="text-sm tracking-[0.14em] text-champagne uppercase">
           Still working · {clock}
@@ -399,10 +478,17 @@ export function GiftSearch() {
       });
     });
 
+    const waitStarted = Date.now();
+    const controller = new AbortController();
+    const killTimer = window.setTimeout(
+      () => controller.abort(),
+      SEARCH_CLIENT_TIMEOUT_MS,
+    );
     try {
       const response = await fetch("/api/gifts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           query: trimmed || similarTo?.name || "",
           forceResults: options?.forceResults === true,
@@ -425,7 +511,17 @@ export function GiftSearch() {
             : undefined,
         }),
       });
-      const data = (await response.json()) as GiftSearchResult & { error?: string };
+      let data: GiftSearchResult & { error?: string };
+      try {
+        data = (await response.json()) as GiftSearchResult & { error?: string };
+      } catch (parseError) {
+        setResult(null);
+        setPage(1);
+        setError(
+          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+        );
+        return;
+      }
 
       if (!response.ok) {
         setResult(null);
@@ -504,11 +600,12 @@ export function GiftSearch() {
           block: "start",
         });
       });
-    } catch {
+    } catch (error) {
       setResult(null);
       setPage(1);
-      setError("Network hiccup — please try again.");
+      setError(searchWaitErrorMessage(error, Date.now() - waitStarted));
     } finally {
+      window.clearTimeout(killTimer);
       setLoading(false);
       setSimilarLoadingId(null);
     }
@@ -557,6 +654,12 @@ export function GiftSearch() {
     setExpanding(true);
     setError(null);
 
+    const waitStarted = Date.now();
+    const controller = new AbortController();
+    const killTimer = window.setTimeout(
+      () => controller.abort(),
+      SEARCH_CLIENT_TIMEOUT_MS,
+    );
     try {
       const excludeIdeas = result.ideas.map((idea) => ({
         id: idea.id,
@@ -569,6 +672,7 @@ export function GiftSearch() {
       const response = await fetch("/api/gifts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           query: searchQuery || seed?.name || result.similarTo?.name || "",
           expand: true,
@@ -599,7 +703,15 @@ export function GiftSearch() {
                 : undefined,
         }),
       });
-      const data = (await response.json()) as GiftSearchResult & { error?: string };
+      let data: GiftSearchResult & { error?: string };
+      try {
+        data = (await response.json()) as GiftSearchResult & { error?: string };
+      } catch (parseError) {
+        setError(
+          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+        );
+        return;
+      }
 
       if (!response.ok) {
         setError(
@@ -664,9 +776,10 @@ export function GiftSearch() {
           block: "start",
         });
       });
-    } catch {
-      setError("Network hiccup — please try again.");
+    } catch (error) {
+      setError(searchWaitErrorMessage(error, Date.now() - waitStarted));
     } finally {
+      window.clearTimeout(killTimer);
       setExpanding(false);
     }
   }
