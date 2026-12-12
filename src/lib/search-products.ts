@@ -183,6 +183,55 @@ function titleNearMatch(a: string, b: string): boolean {
 }
 
 /**
+ * Soft check that a PDP URL path echoes distinctive words from the gift name.
+ * Catches model mismatches like “Blue Fluted Plain” paired with an Alphabet mug /dp/.
+ */
+function nameAgreesWithProductUrl(name: string, url: string): boolean {
+  try {
+    const path = new URL(url).pathname.toLowerCase();
+    const tokens = normalizeGiftTitle(name)
+      .split(" ")
+      .map((t) => t.trim())
+      .filter(
+        (t) =>
+          t.length > 3 &&
+          !/^(with|from|that|this|into|over|under|gift|set)$/.test(t),
+      );
+    if (tokens.length < 3) return true;
+
+    // Collection / line words in the title must show up in the PDP path
+    // (blocks “Blue Fluted Plain” paired with an Alphabet mug /dp/).
+    const lineHints = [
+      "fluted",
+      "plain",
+      "mega",
+      "flora",
+      "princess",
+      "renaissance",
+      "florentine",
+      "alphabet",
+    ];
+    const namedLines = tokens.filter((t) => lineHints.includes(t));
+    if (namedLines.length && !namedLines.some((t) => path.includes(t))) {
+      return false;
+    }
+
+    const distinctive = tokens.filter(
+      (t) =>
+        !/^(blue|white|black|green|small|large|porcelain|dinner|plate|plates|mugs?|cups?)$/.test(
+          t,
+        ),
+    );
+    const check = distinctive.length >= 2 ? distinctive : tokens;
+    const hits = check.filter((t) => path.includes(t));
+    // Brand + at least one more distinctive token should appear in the path.
+    return hits.length >= Math.min(2, check.length);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Keep only gifts whose Buy URL is in web_search sources and looks like a PDP.
  */
 export function keepSearchShopGifts(
@@ -218,6 +267,7 @@ export function keepSearchShopGifts(
     });
     if (!buy) continue;
     if (!isProductPage(buy.url)) continue;
+    if (!nameAgreesWithProductUrl(name, buy.url)) continue;
     if (
       requireSourceMatch &&
       !urlInSearchSources(buy.url, allowedSourceKeys)
@@ -259,8 +309,9 @@ function buildSearchInstructions(targetCount: number): string {
     "You MUST call web_search before answering. Do not invent products or URLs.",
     "Copy Buy URLs exactly from web_search results — never guess or fabricate links.",
     "Search queries should target product pages (e.g. include amazon.com/dp brand + product type), not gift-guide roundups.",
-    "Only return product-detail pages (PDPs): Amazon /dp/ or /gp/product/, Walmart /ip/, Target /p/, Best Buy product pages, Nordstrom /s/slug/id.",
+    "Only return product-detail pages (PDPs): Amazon /dp/ or /gp/product/, Williams Sonoma /products/, Nordstrom /s/slug/id, Walmart /ip/, Target /p/, or a brand’s own product page.",
     "Never return gift guides, blog roundups, category pages, or search-results URLs (/s?k=, /search, etc.).",
+    "For china / porcelain / named collections (e.g. Royal Copenhagen Blue Fluted), search the exact brand + collection + item type.",
     `Return JSON only: {"gifts":[{"name":"...","whyItFits":"...","priceApprox":123,"category":"...","matchScore":0-100,"primaryAngle":"taste-or-angle","url":"https://...","storeName":"Amazon","imageUrl":""}]}`,
     `Aim for about ${targetCount} distinct gifts that match the person, occasion, budget, and tastes.`,
     "imageUrl may be \"\" — photos are optional.",
@@ -342,12 +393,14 @@ export async function searchShopProducts(
         // Narrow retailers so tool turns stay shorter; PDP keep-gate still applies.
         // xAI allows at most 5 domains per web_search call.
         filters: {
+          // xAI allows at most 5 domains. Prefer gift-heavy retailers so china /
+          // fashion PDPs (Williams Sonoma, Nordstrom) stay in the search keep-set.
           allowed_domains: [
             "amazon.com",
+            "williams-sonoma.com",
+            "nordstrom.com",
             "walmart.com",
             "target.com",
-            "nordstrom.com",
-            "bestbuy.com",
           ],
         },
       },

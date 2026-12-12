@@ -25,12 +25,12 @@ export const VERIFY_FIRST_PAGE_SIZE = 8;
 
 /**
  * Cap how many missing-Buy ideas one Grok verify call tries to resolve.
- * Smaller batches finish more reliably than verifying the whole first page.
+ * Concrete brand+product names are prioritized into this batch.
  */
-const VERIFY_LOOKUP_BATCH = 5;
+const VERIFY_LOOKUP_BATCH = 8;
 
 /** Keep verify bounded so search+invent still finish under the route budget. */
-const VERIFY_TIMEOUT_MS = 40_000;
+const VERIFY_TIMEOUT_MS = 45_000;
 const SHOPPING_IDEA_TIMEOUT_MS = 9_000;
 const SHOPPING_CONCURRENCY = 4;
 
@@ -100,6 +100,34 @@ const GENERIC_PRODUCT_TOKENS = new Set([
   "silk",
   "leather",
   "cashmere",
+  "porcelain",
+  "dinner",
+  "plate",
+  "plates",
+]);
+
+/**
+ * Collection / line tokens that distinguish near siblings
+ * (e.g. Blue Fluted Plain vs Blue Fluted Mega).
+ */
+const LINE_DISTINGUISHERS = new Set([
+  "plain",
+  "mega",
+  "half",
+  "lace",
+  "full",
+  "princess",
+  "flora",
+  "elements",
+  "white",
+  "black",
+  "pro",
+  "max",
+  "lite",
+  "plus",
+  "mini",
+  "air",
+  "se",
 ]);
 
 type LookupHit = {
@@ -126,6 +154,74 @@ function significantTokens(title: string): string[] {
     .filter((t) => t.length > 2 && !TITLE_STOP.has(t) && !/^\d+$/.test(t));
 }
 
+const VAGUE_TITLE_STARTERS = new Set([
+  "generic",
+  "soft",
+  "cozy",
+  "nice",
+  "lovely",
+  "beautiful",
+  "elegant",
+  "classic",
+  "simple",
+  "scented",
+  "handmade",
+  "custom",
+  "personalized",
+  "assorted",
+  "gift",
+]);
+
+/**
+ * True for invent titles that look like a real brand + product line
+ * (e.g. "Royal Copenhagen Blue Fluted Plain…") — prioritize these for PDP verify.
+ */
+export function isConcreteBrandProductIdea(name: string): boolean {
+  const tokens = significantTokens(name);
+  if (tokens.length < 4) return false;
+  const raw = (name || "").trim();
+  if (!raw) return false;
+
+  // Multi-word brand lead: "Royal Copenhagen …", "Williams Sonoma …"
+  const twoWordBrand = raw.match(
+    /^([A-Z][A-Za-z0-9'’-]*)\s+([A-Z][A-Za-z0-9'’-]*)\b/,
+  );
+  if (twoWordBrand) return true;
+
+  // Single brand lead + enough specificity (Titleist Pro V1 …)
+  const oneWordBrand = raw.match(/^([A-Z][A-Za-z0-9'’-]*)\b/);
+  if (!oneWordBrand) return false;
+  const starter = oneWordBrand[1].toLowerCase();
+  if (VAGUE_TITLE_STARTERS.has(starter)) return false;
+  return tokens.length >= 5;
+}
+
+function brandTokensMatch(
+  ideaTokens: string[],
+  candidateTokens: string[],
+  candidateJoined: string,
+): boolean {
+  if (!ideaTokens.length) return false;
+  const candidateSet = new Set(candidateTokens);
+  const first = ideaTokens[0];
+  const second = ideaTokens[1];
+
+  // Multi-word brands ("royal copenhagen", "williams sonoma").
+  if (first && second && first.length >= 3 && second.length >= 3) {
+    const twoWord =
+      (candidateSet.has(first) && candidateSet.has(second)) ||
+      candidateJoined.includes(`${first} ${second}`);
+    if (twoWord) return true;
+  }
+
+  if (!first || first.length < 3) return false;
+  return (
+    candidateSet.has(first) ||
+    candidateTokens.some((t) => t.startsWith(first) || first.startsWith(t)) ||
+    candidateJoined.includes(first)
+  );
+}
+
 /**
  * Strict invent↔listing match. Requires shared brand-ish first token when
  * present, and strong token overlap. Prefer rejecting a near miss over
@@ -142,13 +238,8 @@ export function isStrictProductTitleMatch(
   const candidateSet = new Set(candidateTokens);
   const candidateJoined = candidateTokens.join(" ");
 
-  const brand = ideaTokens[0];
-  if (brand.length >= 3) {
-    const brandHit =
-      candidateSet.has(brand) ||
-      candidateTokens.some((t) => t.startsWith(brand) || brand.startsWith(t)) ||
-      candidateJoined.includes(brand);
-    if (!brandHit) return false;
+  if (!brandTokensMatch(ideaTokens, candidateTokens, candidateJoined)) {
+    return false;
   }
 
   const tokenMatches = (token: string): boolean =>
@@ -175,6 +266,18 @@ export function isStrictProductTitleMatch(
     if (distinctiveShared.length / distinctiveIdea.length < 0.7) {
       return false;
     }
+  }
+
+  // Reject sibling collection lines when the idea names a distinguisher
+  // the listing replaces (Plain vs Mega, Pro vs Max, etc.).
+  const ideaLines = ideaTokens.filter((t) => LINE_DISTINGUISHERS.has(t));
+  const candLines = candidateTokens.filter((t) => LINE_DISTINGUISHERS.has(t));
+  if (
+    ideaLines.length &&
+    candLines.length &&
+    !ideaLines.some((t) => candLines.includes(t))
+  ) {
+    return false;
   }
 
   // Reject when the listing is clearly a different product family
@@ -208,6 +311,21 @@ export function isStrictProductTitleMatch(
   }
 
   return true;
+}
+
+/** Prefer concrete brand+product invent titles when picking the verify batch. */
+export function pickVerifyLookupIdeas(
+  ideas: GiftResultIdea[],
+  limit: number = VERIFY_LOOKUP_BATCH,
+): GiftResultIdea[] {
+  const missing = ideas.filter((idea) => !idea.url);
+  const concrete = missing.filter((idea) =>
+    isConcreteBrandProductIdea(idea.name),
+  );
+  const vague = missing.filter(
+    (idea) => !isConcreteBrandProductIdea(idea.name),
+  );
+  return [...concrete, ...vague].slice(0, Math.max(1, limit));
 }
 
 function applyAmazonAssociateTag(url: string): string {
@@ -363,25 +481,33 @@ async function verifyWithShoppingApi(
   const provider = shoppingProvider();
   if (!apiKey || provider === "none") return ideas;
 
-  const targets = ideas.slice(0, VERIFY_FIRST_PAGE_SIZE);
-  const rest = ideas.slice(VERIFY_FIRST_PAGE_SIZE);
+  const needLookup = pickVerifyLookupIdeas(ideas, VERIFY_FIRST_PAGE_SIZE);
+  if (!needLookup.length) return ideas;
+  const lookupIds = new Set(needLookup.map((idea) => idea.id));
 
-  const verified = await mapPool(targets, SHOPPING_CONCURRENCY, async (idea) => {
-    if (idea.url) return idea;
-    try {
-      const hit =
-        provider === "serpapi"
-          ? await lookupSerpApi(idea.name, apiKey)
-          : await lookupRainforest(idea.name, apiKey);
-      if (!hit) return idea;
-      return attachHit(idea, hit);
-    } catch (error) {
-      console.error("Shopping PDP verify failed", idea.id, error);
-      return idea;
-    }
+  const verifiedHits = await mapPool(
+    needLookup,
+    SHOPPING_CONCURRENCY,
+    async (idea) => {
+      try {
+        const hit =
+          provider === "serpapi"
+            ? await lookupSerpApi(idea.name, apiKey)
+            : await lookupRainforest(idea.name, apiKey);
+        if (!hit) return idea;
+        return attachHit(idea, hit);
+      } catch (error) {
+        console.error("Shopping PDP verify failed", idea.id, error);
+        return idea;
+      }
+    },
+  );
+  const byId = new Map(verifiedHits.map((idea) => [idea.id, idea]));
+
+  return ideas.map((idea) => {
+    if (!lookupIds.has(idea.id)) return idea;
+    return byId.get(idea.id) || idea;
   });
-
-  return [...verified, ...rest];
 }
 
 function extractResponseText(data: {
@@ -430,24 +556,86 @@ function parseJsonObject(text: string): { matches?: VerifyMatchPayload[] } | nul
   }
 }
 
-async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]> {
-  const apiKey = (process.env.GIFTGURU_AI_API_KEY || "").trim();
-  if (!apiKey) return ideas;
+type VerifyDomainMode = "gift_retail" | "open";
 
-  const targets = ideas.slice(0, VERIFY_FIRST_PAGE_SIZE);
-  if (!targets.length) return ideas;
-  // Only look up cards that still lack a Buy link (bounded batch for latency).
-  const needLookup = targets
-    .filter((idea) => !idea.url)
-    .slice(0, VERIFY_LOOKUP_BATCH);
-  if (!needLookup.length) return ideas;
+function verifyWebSearchTool(mode: VerifyDomainMode): {
+  type: string;
+  filters?: { allowed_domains: string[] };
+} {
+  if (mode === "open") {
+    // Brand manufacturer hosts (royalcopenhagen.com, etc.) are reachable.
+    return { type: "web_search" };
+  }
+  // xAI allows at most 5 domains — gift/home specialty + Amazon.
+  return {
+    type: "web_search",
+    filters: {
+      allowed_domains: [
+        "amazon.com",
+        "williams-sonoma.com",
+        "nordstrom.com",
+        "macys.com",
+        "crateandbarrel.com",
+      ],
+    },
+  };
+}
+
+function applyVerifyMatches(
+  ideas: GiftResultIdea[],
+  needLookup: GiftResultIdea[],
+  matches: VerifyMatchPayload[],
+): GiftResultIdea[] {
+  const byId = new Map<string, VerifyMatchPayload>();
+  for (const match of matches) {
+    if (typeof match.id === "string" && match.id.trim()) {
+      byId.set(match.id.trim(), match);
+    }
+  }
+  const lookupIndexById = new Map(
+    needLookup.map((idea, index) => [idea.id, index] as const),
+  );
+
+  return ideas.map((idea) => {
+    if (idea.url) return idea;
+    if (!lookupIndexById.has(idea.id)) return idea;
+    const lookupIndex = lookupIndexById.get(idea.id);
+    const match =
+      byId.get(idea.id) ||
+      (lookupIndex != null
+        ? byId.get(String(lookupIndex + 1)) || byId.get(`ai-${lookupIndex}`)
+        : undefined);
+
+    if (match?.found && match.url && match.productTitle) {
+      const confidence = (match.confidence || "").toLowerCase();
+      if (confidence && confidence !== "exact" && confidence !== "close") {
+        return idea;
+      }
+      return attachHit(idea, {
+        title: match.productTitle,
+        url: match.url,
+        imageUrl: match.imageUrl,
+        storeName: match.storeName,
+      });
+    }
+    return idea;
+  });
+}
+
+async function runGrokVerifyPass(
+  ideas: GiftResultIdea[],
+  needLookup: GiftResultIdea[],
+  mode: VerifyDomainMode,
+  timeoutMs: number,
+): Promise<GiftResultIdea[]> {
+  const apiKey = (process.env.GIFTGURU_AI_API_KEY || "").trim();
+  if (!apiKey || !needLookup.length) return ideas;
 
   const baseUrl = (process.env.GIFTGURU_AI_BASE_URL || "https://api.x.ai/v1").replace(
     /\/$/,
     "",
   );
   const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
-
   const catalog = needLookup
     .map((idea, index) => `${index + 1}. id=${idea.id} :: ${idea.name}`)
     .join("\n");
@@ -468,35 +656,23 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
   const body = {
     model,
     temperature: 0,
-    max_output_tokens: 1600,
-    // Match invent: default high reasoning made verify alone eat most of a request.
+    max_output_tokens: 1800,
     reasoning: { effort },
-    tools: [
-      {
-        type: "web_search",
-        filters: {
-          allowed_domains: [
-            "amazon.com",
-            "nordstrom.com",
-            "target.com",
-            "walmart.com",
-            "bestbuy.com",
-          ],
-        },
-      },
-    ],
+    tools: [verifyWebSearchTool(mode)],
     input: [
       {
         role: "user",
         content: [
-          "Verify whether each invented gift idea exists as a real retailer product.",
-          "Call web_search for each product (brand + model). Copy PDP URLs from search results only.",
+          "Verify whether each invented gift idea exists as a real buyable product.",
+          "Call web_search for each product using the FULL brand + product line + type.",
+          "Example query: \"Royal Copenhagen Blue Fluted Plain dinner plate product\".",
           "Reply with JSON only in this shape:",
           '{"matches":[{"id":"ai-0","found":true,"productTitle":"Exact listing title","url":"https://retailer/.../dp-or-pdp","imageUrl":"https://...","storeName":"Amazon","confidence":"exact"}]}',
           "Rules:",
-          "- found=true ONLY for the same product (brand + model/type). If unsure, found=false and omit url.",
-          "- url must be a product-detail page (PDP), never a search/results URL.",
-          "- Never invent or guess URLs. Prefer amazon.com/dp/ASIN or known brand PDPs.",
+          "- found=true ONLY for the same product (brand + collection/line + type). If unsure, found=false and omit url.",
+          "- url must be a product-detail page (PDP), never a search/results or category URL.",
+          "- Prefer the brand’s own product page, then major retailers (Amazon /dp/, Williams Sonoma /products/, Nordstrom /s/slug/id).",
+          "- Never invent or guess URLs — copy them from web_search results only.",
           "- Do not rename or replace the idea — only report a matching listing when exact.",
           "- Include imageUrl when a real product image URL is known; otherwise null.",
           "Products to verify:",
@@ -514,10 +690,10 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      console.error("Grok PDP verify failed", response.status);
+      console.error("Grok PDP verify failed", response.status, mode);
       return ideas;
     }
 
@@ -531,49 +707,43 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
     };
 
     const parsed = parseJsonObject(extractResponseText(data));
-    const byId = new Map<string, VerifyMatchPayload>();
-    for (const match of parsed?.matches || []) {
-      if (typeof match.id === "string" && match.id.trim()) {
-        byId.set(match.id.trim(), match);
-      }
-    }
-
-    const rest = ideas.slice(VERIFY_FIRST_PAGE_SIZE);
-    const lookupIndexById = new Map(
-      needLookup.map((idea, index) => [idea.id, index] as const),
-    );
-
-    const verified = targets.map((idea) => {
-      if (idea.url) return idea;
-      const lookupIndex = lookupIndexById.get(idea.id);
-      const match =
-        byId.get(idea.id) ||
-        (lookupIndex != null
-          ? byId.get(String(lookupIndex + 1)) || byId.get(`ai-${lookupIndex}`)
-          : undefined);
-
-      if (match?.found && match.url && match.productTitle) {
-        // Only accept exact/close confidence when the model reports it.
-        const confidence = (match.confidence || "").toLowerCase();
-        if (confidence && confidence !== "exact" && confidence !== "close") {
-          return idea;
-        }
-        return attachHit(idea, {
-          title: match.productTitle,
-          url: match.url,
-          imageUrl: match.imageUrl,
-          storeName: match.storeName,
-        });
-      }
-
-      return idea;
-    });
-
-    return [...verified, ...rest];
+    return applyVerifyMatches(ideas, needLookup, parsed?.matches || []);
   } catch (error) {
-    console.error("Grok PDP verify error", error);
+    console.error("Grok PDP verify error", mode, error);
     return ideas;
   }
+}
+
+async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]> {
+  // Prefer concrete brand+product invent titles anywhere in the pool
+  // (not only the first page), so china / fashion fill-ins still get Buy.
+  const needLookup = pickVerifyLookupIdeas(ideas, VERIFY_LOOKUP_BATCH);
+  if (!needLookup.length) return ideas;
+
+  let next = await runGrokVerifyPass(
+    ideas,
+    needLookup,
+    "gift_retail",
+    VERIFY_TIMEOUT_MS,
+  );
+
+  // Second short pass for concrete brand ideas still missing Buy — open web
+  // search so manufacturer PDPs (e.g. royalcopenhagen.com) can attach.
+  const stillConcrete = needLookup.filter((idea) => {
+    if (!isConcreteBrandProductIdea(idea.name)) return false;
+    const updated = next.find((row) => row.id === idea.id);
+    return Boolean(updated && !updated.url);
+  });
+  if (stillConcrete.length) {
+    next = await runGrokVerifyPass(
+      next,
+      stillConcrete.slice(0, 4),
+      "open",
+      25_000,
+    );
+  }
+
+  return next;
 }
 
 /**
@@ -606,8 +776,9 @@ export async function verifyFirstPageProducts(
     next = await verifyWithShoppingApi(next);
   }
 
-  const first = next.slice(0, VERIFY_FIRST_PAGE_SIZE);
-  const needsGrok = first.some((idea) => !idea.url);
+  const needsGrok =
+    next.some((idea) => !idea.url && isConcreteBrandProductIdea(idea.name)) ||
+    next.slice(0, VERIFY_FIRST_PAGE_SIZE).some((idea) => !idea.url);
   if (needsGrok && process.env.GIFTGURU_AI_API_KEY) {
     next = await verifyWithGrok(next);
   }
