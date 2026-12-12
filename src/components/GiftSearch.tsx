@@ -146,6 +146,53 @@ function searchWaitErrorMessage(error: unknown, elapsedMs: number): string {
   return "Couldn’t reach GiftGuru360 — check your connection and try again.";
 }
 
+/** Gate/API sometimes returns snake_case codes — never show those raw. */
+function isOpaqueErrorCode(value: string): boolean {
+  return /^[a-z0-9_]+$/i.test(value.trim());
+}
+
+function giftsHttpErrorMessage(
+  response: Response,
+  data: { error?: string; reason?: string } | null,
+  elapsedMs: number,
+): string {
+  const raw = (data?.error || data?.reason || "").trim();
+  const lower = raw.toLowerCase();
+
+  if (
+    response.status === 401 ||
+    lower === "sign_in_required" ||
+    lower === "unauthorized"
+  ) {
+    return "Sign in to search for gifts.";
+  }
+  if (response.status === 403 || lower === "not_a_person") {
+    return "Sign in with a personal account to search for gifts.";
+  }
+  if (response.status === 429) {
+    return raw && !isOpaqueErrorCode(raw)
+      ? raw
+      : "You’re searching a little fast — wait a moment and try again.";
+  }
+  if (
+    response.status >= 500 ||
+    response.status === 408 ||
+    response.status === 499
+  ) {
+    if (elapsedMs >= 45_000) {
+      return searchWaitErrorMessage(
+        { name: "TimeoutError" },
+        elapsedMs,
+      );
+    }
+    return data?.error && !isOpaqueErrorCode(data.error)
+      ? data.error
+      : "Something went wrong finding gifts. Try again.";
+  }
+  if (raw && !isOpaqueErrorCode(raw)) return raw;
+  return "Couldn’t find gifts right now.";
+}
+
 /** Moving gift box so waiting for invent/search clearly feels in progress. */
 function SearchingGiftBox() {
   return (
@@ -511,14 +558,24 @@ export function GiftSearch() {
             : undefined,
         }),
       });
-      let data: GiftSearchResult & { error?: string };
+      let data: (GiftSearchResult & { error?: string; reason?: string }) | null =
+        null;
       try {
-        data = (await response.json()) as GiftSearchResult & { error?: string };
+        data = (await response.json()) as GiftSearchResult & {
+          error?: string;
+          reason?: string;
+        };
       } catch (parseError) {
         setResult(null);
         setPage(1);
         setError(
-          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+          !response.ok
+            ? giftsHttpErrorMessage(
+                response,
+                null,
+                Date.now() - waitStarted,
+              )
+            : searchWaitErrorMessage(parseError, Date.now() - waitStarted),
         );
         return;
       }
@@ -527,10 +584,7 @@ export function GiftSearch() {
         setResult(null);
         setPage(1);
         setError(
-          data.error ||
-            (response.status === 401
-              ? "Sign in to search for gifts."
-              : "Couldn’t find gifts right now."),
+          giftsHttpErrorMessage(response, data, Date.now() - waitStarted),
         );
         return;
       }
@@ -703,22 +757,36 @@ export function GiftSearch() {
                 : undefined,
         }),
       });
-      let data: GiftSearchResult & { error?: string };
+      let data: (GiftSearchResult & { error?: string; reason?: string }) | null =
+        null;
       try {
-        data = (await response.json()) as GiftSearchResult & { error?: string };
+        data = (await response.json()) as GiftSearchResult & {
+          error?: string;
+          reason?: string;
+        };
       } catch (parseError) {
         setError(
-          searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+          !response.ok
+            ? giftsHttpErrorMessage(
+                response,
+                null,
+                Date.now() - waitStarted,
+              )
+            : searchWaitErrorMessage(parseError, Date.now() - waitStarted),
         );
         return;
       }
 
       if (!response.ok) {
+        const message = giftsHttpErrorMessage(
+          response,
+          data,
+          Date.now() - waitStarted,
+        );
         setError(
-          data.error ||
-            (response.status === 401
-              ? "Sign in to search for gifts."
-              : "Couldn’t find more ideas right now."),
+          message === "Couldn’t find gifts right now."
+            ? "Couldn’t find more ideas right now."
+            : message,
         );
         return;
       }
