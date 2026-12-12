@@ -26,6 +26,7 @@ async function run(
         status: r.status,
         ideas: r.ideas?.length ?? 0,
         reason: r.unavailableReason,
+        detail: r.unavailableDetail,
         note: r.note?.slice(0, 160),
       }),
     );
