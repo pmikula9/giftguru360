@@ -11,7 +11,6 @@ import {
   collectSearchSourceKeys,
   keepSearchShopGifts,
 } from "../src/lib/search-products";
-import { isProductPage } from "../src/lib/product-pages";
 import {
   isConcreteBrandProductIdea,
   isStrictProductTitleMatch,
