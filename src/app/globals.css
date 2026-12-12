@@ -191,6 +191,32 @@ body {
   background: linear-gradient(160deg, rgba(242, 246, 243, 0.14), rgba(212, 176, 122, 0.08));
 }
 
+/* Shoppable cards: main body is the product-page link */
+.result-card--shoppable {
+  cursor: pointer;
+}
+
+.result-card__buy-hit {
+  color: inherit;
+  text-decoration: none;
+}
+
+.result-card__buy-hit:hover h3,
+.result-card__buy-hit:focus-visible h3 {
+  color: var(--champagne);
+}
+
+.result-card__buy-hit:focus-visible {
+  outline: 2px solid var(--champagne);
+  outline-offset: 4px;
+  border-radius: 0.75rem;
+}
+
+.result-card__actions {
+  position: relative;
+  z-index: 1;
+}
+
 /* No-Buy cards: text-first ideas, not a broken shoppable SKU */
 .result-card--idea {
   background: linear-gradient(160deg, rgba(242, 246, 243, 0.12), rgba(111, 155, 134, 0.06));

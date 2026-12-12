@@ -229,19 +229,11 @@ async function withFirstPageVerify(
   // Expand / Find similar stay invent-only (search-first is for primary results).
   if (result.expanded || result.similarTo) return result;
   const leading = result.ideas.slice(0, PAGE_SIZE);
-  const shoppableLeading = leading.filter((idea) => Boolean(idea.url)).length;
-  // Already a full shoppable first page → nothing to backfill.
-  if (leading.length >= PAGE_SIZE && shoppableLeading >= PAGE_SIZE) {
-    return result;
-  }
-  // Skip first-page verify whenever the first page is not already fully
-  // shoppable. Partial search (1–7 Buy links) used to burn another ~20s of
-  // web_search verify after invent — on the published host that still tipped
-  // rich searches into empty/unavailable. Search-first already attaches Buy
-  // for kept PDPs; invent fill-ins stay text-only (Buy optional).
-  if (shoppableLeading < PAGE_SIZE) {
-    return result;
-  }
+  const missingBuy = leading.filter((idea) => !idea.url);
+  // First page already shoppable, or nothing left to look up.
+  if (!missingBuy.length) return result;
+  // Soft-fail open: verify attaches Buy only on strict title matches and
+  // never drops ideas. Cap is VERIFY_TIMEOUT_MS inside verify-products.
   try {
     const ideas = await verifyFirstPageProducts(result.ideas);
     return { ...result, ideas };
@@ -756,7 +748,8 @@ async function inventGapIdeas(
   const system = [
     buildPrimarySystemPrompt(true),
     `Return about ${gapCount} NEW concrete gift ideas (not a huge dump).`,
-    "Product-page search may attach Buy links separately — when you omit url, write concrete findable descriptions (brand + type + materials).",
+    "Product-page search may attach Buy links separately — when you omit url, write concrete findable descriptions (real brand + product type + materials/size) so a later lookup can match a real product page.",
+    "Prefer real, currently sold product names (brand + model/line) over vague category labels — that makes Buy links easier to attach.",
     "Do not ask clarifying questions. Leave clarifyingQuestions empty.",
   ].join("\n");
   const user = [

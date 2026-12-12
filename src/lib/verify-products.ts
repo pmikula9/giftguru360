@@ -16,14 +16,21 @@
 import { resolveBuyLink } from "./buy-links";
 import { sanitizeImageUrl } from "./image-urls";
 import { PAGE_SIZE } from "./pagination";
+import { isProductPage } from "./product-pages";
 import { normalizeGiftTitle } from "./similar";
 import type { GiftResultIdea } from "./types";
 
 /** How many leading ideas to attempt PDP verification for (first page). */
 export const VERIFY_FIRST_PAGE_SIZE = 8;
 
-/** Keep verify short so invent can return ideas even when PDP lookup is slow. */
-const VERIFY_TIMEOUT_MS = 20_000;
+/**
+ * Cap how many missing-Buy ideas one Grok verify call tries to resolve.
+ * Smaller batches finish more reliably than verifying the whole first page.
+ */
+const VERIFY_LOOKUP_BATCH = 5;
+
+/** Keep verify bounded so search+invent still finish under the route budget. */
+const VERIFY_TIMEOUT_MS = 40_000;
 const SHOPPING_IDEA_TIMEOUT_MS = 9_000;
 const SHOPPING_CONCURRENCY = 4;
 
@@ -227,7 +234,8 @@ function attachHit(idea: GiftResultIdea, hit: LookupHit): GiftResultIdea {
     url: applyAmazonAssociateTag(hit.url),
     storeName: hit.storeName,
   });
-  if (!buy) return idea;
+  // Require a real product-detail page — never a search or generic storefront.
+  if (!buy || !isProductPage(buy.url)) return idea;
 
   // Keep invented title / why-copy — only fill missing Buy / image.
   return {
@@ -428,8 +436,11 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
 
   const targets = ideas.slice(0, VERIFY_FIRST_PAGE_SIZE);
   if (!targets.length) return ideas;
-  // Skip Grok verify when every first-page card already has a PDP.
-  if (targets.every((idea) => idea.url)) return ideas;
+  // Only look up cards that still lack a Buy link (bounded batch for latency).
+  const needLookup = targets
+    .filter((idea) => !idea.url)
+    .slice(0, VERIFY_LOOKUP_BATCH);
+  if (!needLookup.length) return ideas;
 
   const baseUrl = (process.env.GIFTGURU_AI_BASE_URL || "https://api.x.ai/v1").replace(
     /\/$/,
@@ -437,7 +448,7 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
   );
   const model = process.env.GIFTGURU_AI_MODEL || "grok-4.7";
 
-  const catalog = targets
+  const catalog = needLookup
     .map((idea, index) => `${index + 1}. id=${idea.id} :: ${idea.name}`)
     .join("\n");
 
@@ -457,6 +468,7 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
   const body = {
     model,
     temperature: 0,
+    max_output_tokens: 1600,
     // Match invent: default high reasoning made verify alone eat most of a request.
     reasoning: { effort },
     tools: [
@@ -478,6 +490,7 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
         role: "user",
         content: [
           "Verify whether each invented gift idea exists as a real retailer product.",
+          "Call web_search for each product (brand + model). Copy PDP URLs from search results only.",
           "Reply with JSON only in this shape:",
           '{"matches":[{"id":"ai-0","found":true,"productTitle":"Exact listing title","url":"https://retailer/.../dp-or-pdp","imageUrl":"https://...","storeName":"Amazon","confidence":"exact"}]}',
           "Rules:",
@@ -526,13 +539,18 @@ async function verifyWithGrok(ideas: GiftResultIdea[]): Promise<GiftResultIdea[]
     }
 
     const rest = ideas.slice(VERIFY_FIRST_PAGE_SIZE);
+    const lookupIndexById = new Map(
+      needLookup.map((idea, index) => [idea.id, index] as const),
+    );
 
-    const verified = targets.map((idea, index) => {
+    const verified = targets.map((idea) => {
       if (idea.url) return idea;
+      const lookupIndex = lookupIndexById.get(idea.id);
       const match =
         byId.get(idea.id) ||
-        byId.get(String(index + 1)) ||
-        byId.get(`ai-${index}`);
+        (lookupIndex != null
+          ? byId.get(String(lookupIndex + 1)) || byId.get(`ai-${lookupIndex}`)
+          : undefined);
 
       if (match?.found && match.url && match.productTitle) {
         // Only accept exact/close confidence when the model reports it.
