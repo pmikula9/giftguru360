@@ -251,8 +251,8 @@ async function withFirstPageVerify(
   options?: { budgetMs?: number },
 ): Promise<GiftSearchResult> {
   if (result.status !== "results" || !result.ideas.length) return result;
-  // Expand / Find similar stay invent-only (search-first is for primary results).
-  if (result.expanded || result.similarTo) return result;
+  // Expand stays invent-only (Load more). Find similar now verifies PDPs.
+  if (result.expanded) return result;
   const leading = result.ideas.slice(0, PAGE_SIZE);
   const missingBuy = leading.filter((idea) => !idea.url);
   // First page already shoppable, or nothing left to look up.
@@ -268,6 +268,27 @@ async function withFirstPageVerify(
     console.error("First-page PDP verify error", error);
     return result;
   }
+}
+
+/** Build a same-genre product search brief from a Find similar seed. */
+function buildSimilarSearchQuery(
+  originalQuery: string,
+  similarTo: SimilarGiftSeed,
+): string {
+  const genre = resolveGenreSignature(similarTo);
+  const lane =
+    genre.productType || similarTo.category || genre.category || "gift";
+  const parts = [
+    originalQuery?.trim() || null,
+    `Find buyable products similar to: ${similarTo.name}`,
+    `Stay in the same genre/category: ${lane}`,
+    similarTo.whyItFits ? `Seed context: ${similarTo.whyItFits}` : null,
+    typeof similarTo.priceApprox === "number" && similarTo.priceApprox > 0
+      ? `Prefer a nearby price band around $${Math.round(similarTo.priceApprox)}`
+      : null,
+    "Return distinct alternatives — not the same product.",
+  ];
+  return parts.filter(Boolean).join(". ");
 }
 
 /** Merge search PDPs first, then invent fill-ins; prefer unique titles/URLs. */
@@ -935,49 +956,138 @@ async function searchWithAi(
 
   try {
     if (similarTo) {
-      const config = resolveGrokConfig(apiKey, 0.65, 4500);
-      const json = await callGrokChat(
-        config,
-        buildSimilarSystemPrompt(similarTo),
-        appendTasteMemory(
-          `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
-            similarTo,
-          )}\nSeed JSON: ${JSON.stringify(
-            similarTo,
-          )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
+      // Find similar: same pipeline as primary search — shoppable PDPs first,
+      // invent fill-ins second, then first-page Buy verify. Genre stays locked.
+      const genre = resolveGenreSignature(similarTo);
+      const lane =
+        genre.productType || similarTo.category || genre.category || "nearby";
+      const similarBrief = buildPersonalizationBrief(parsed);
+      const inventPromise = (async (): Promise<InventOutcome> => {
+        try {
+          const config = resolveGrokConfig(apiKey, 0.65, 4500);
+          const json = await callGrokChat(
+            config,
+            buildSimilarSystemPrompt(similarTo),
+            appendTasteMemory(
+              `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
+                similarTo,
+              )}\nSeed JSON: ${JSON.stringify(
+                similarTo,
+              )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
+                parsed,
+              )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`,
+              tasteMemory,
+              { forSimilar: true },
+            ),
+            INVENT_TIMEOUT_MS,
+          );
+          if (!json) {
+            return { ideas: [], timedOut: false, failReason: "ai_empty" };
+          }
+          const rawIdeas = ideasFromPayload(json);
+          if (!rawIdeas.length) {
+            return { ideas: [], timedOut: false, failReason: "ai_empty" };
+          }
+          const invented = shapeIdeasForQuery(
+            filterToSameGenre(
+              filterOutSeedMatches(mapIdeas(rawIdeas), similarTo),
+              similarTo,
+            ),
             parsed,
-          )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`,
+            shapeOpts,
+          );
+          return { ideas: invented, timedOut: false };
+        } catch (error) {
+          console.error("Find similar invent error", error);
+          const info = failInfoFromError(error);
+          return {
+            ideas: [],
+            timedOut: isAbortError(error),
+            failReason: info.reason,
+            failDetail: info.detail,
+          };
+        }
+      })();
+
+      let searched: GiftResultIdea[] = [];
+      try {
+        searched = await searchShopProducts({
+          query: buildSimilarSearchQuery(query, similarTo),
+          parsed,
+          brief: similarBrief,
           tasteMemory,
-          { forSimilar: true },
-        ),
-      );
-      if (!json) return { type: "fail", reason: "ai_empty" };
-      const rawIdeas = ideasFromPayload(json);
-      if (!rawIdeas.length) return { type: "fail", reason: "ai_empty" };
-      const ideas = shapeIdeasForQuery(
-        filterToSameGenre(
-          filterOutSeedMatches(mapIdeas(rawIdeas), similarTo),
+          targetCount: Math.min(RESULT_POOL_SIZE, PAGE_SIZE + 2),
+          avoidTitles: [similarTo.name],
+        });
+        searched = filterToSameGenre(
+          filterOutSeedMatches(searched, similarTo),
           similarTo,
-        ),
+        );
+      } catch (error) {
+        console.error("Find similar search-first error", error);
+        searched = [];
+      }
+
+      if (searched.length >= PAGE_SIZE) {
+        const ideas = shapeIdeasForQuery(searched, parsed, shapeOpts);
+        if (!ideas.length) return { type: "fail", reason: "ai_empty" };
+        return {
+          type: "ok",
+          result: await withFirstPageVerify({
+            status: "results",
+            ideas,
+            parsed,
+            provider: "ai",
+            similarTo: { id: similarTo.id, name: similarTo.name },
+            note: `Similar ${lane} picks to “${similarTo.name}”.`,
+            moreAvailable: true,
+          }),
+        };
+      }
+
+      const inventOutcome = await inventPromise;
+      if (
+        !searched.length &&
+        !inventOutcome.ideas.length &&
+        inventOutcome.failReason &&
+        inventOutcome.failReason !== "ai_timeout"
+      ) {
+        return aiFail(inventOutcome.failReason, inventOutcome.failDetail);
+      }
+
+      const merged = mergeSearchAndInvent(
+        searched,
+        inventOutcome.ideas,
+        RESULT_POOL_SIZE,
+      );
+      if (!merged.length) {
+        if (inventOutcome.timedOut) return aiFail("ai_timeout");
+        if (inventOutcome.failReason) {
+          return aiFail(inventOutcome.failReason, inventOutcome.failDetail);
+        }
+        return { type: "fail", reason: "ai_empty" };
+      }
+
+      const ideas = shapeIdeasForQuery(
+        filterToSameGenre(filterOutSeedMatches(merged, similarTo), similarTo),
         parsed,
         shapeOpts,
       );
       if (!ideas.length) return { type: "fail", reason: "ai_empty" };
-      const lane =
-        resolveGenreSignature(similarTo).productType ||
-        similarTo.category ||
-        "nearby";
+      const shoppable = ideas.filter((idea) => Boolean(idea.url)).length;
       return {
         type: "ok",
-        result: {
+        result: await withFirstPageVerify({
           status: "results",
           ideas,
           parsed,
           provider: "ai",
           similarTo: { id: similarTo.id, name: similarTo.name },
-          note: `Similar ${lane} picks to “${similarTo.name}”.`,
+          note: shoppable
+            ? `Similar ${lane} picks to “${similarTo.name}” (with product pages where we found them).`
+            : `Similar ${lane} picks to “${similarTo.name}”.`,
           moreAvailable: true,
-        },
+        }),
       };
     }
 
