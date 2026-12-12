@@ -33,7 +33,8 @@ import type {
  * Cap web_search so invent (parallel) keeps wall-clock room. Niche queries
  * may use the full window — progress UI covers the wait; Buy verify still runs.
  */
-const SEARCH_TIMEOUT_MS = 45_000;
+/** Product-page web_search window — prefer finishing over an early miss. */
+const SEARCH_TIMEOUT_MS = 60_000;
 
 /** How many shoppable hits to aim for from web_search (invent fills the rest). */
 const SEARCH_TARGET_COUNT = 10;
@@ -356,7 +357,7 @@ export type SearchShopProductsOptions = {
   tasteMemory?: TasteMemorySignal[];
   targetCount?: number;
   avoidTitles?: string[];
-  /** Cap web_search wait (default SEARCH_TIMEOUT_MS). Find similar uses a shorter budget. */
+  /** Cap web_search wait (default SEARCH_TIMEOUT_MS). */
   timeoutMs?: number;
 };
 

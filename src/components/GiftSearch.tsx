@@ -12,6 +12,7 @@ import {
 } from "@/lib/feedback-signals";
 import { storeNameFromUrl } from "@/lib/buy-links";
 import { PAGE_SIZE } from "@/lib/pagination";
+import { SEARCH_CLIENT_TIMEOUT_MS } from "@/lib/search-duration";
 import type { GiftResultIdea, GiftSearchResult } from "@/lib/types";
 
 const EXAMPLE =
@@ -62,6 +63,26 @@ const PRIMARY_PROGRESS_STEPS: Array<{ afterMs: number; label: string; detail: st
     afterMs: 240_000,
     label: "Finishing a thorough pass",
     detail: "Almost done wrapping the list — specific requests get a longer look on purpose.",
+  },
+  {
+    afterMs: 360_000,
+    label: "Still digging carefully",
+    detail: "Detailed gift hunts can run well past five minutes — we’re still on it.",
+  },
+  {
+    afterMs: 480_000,
+    label: "Keeping this search going",
+    detail: "Preferring a complete list over cutting short. Hang tight.",
+  },
+  {
+    afterMs: 600_000,
+    label: "Long thorough pass",
+    detail: "Still matching product pages and ideas — this is taking the time it needs.",
+  },
+  {
+    afterMs: 720_000,
+    label: "Wrapping a deep search",
+    detail: "Almost at the host limit — finishing invent and Buy checks when we can.",
   },
 ];
 
@@ -114,6 +135,26 @@ const SIMILAR_PROGRESS_STEPS = [
     label: "Finishing a thorough pass",
     detail: "Almost done — Find similar gets the same long look as a full search.",
   },
+  {
+    afterMs: 360_000,
+    label: "Still digging carefully",
+    detail: "Nearby picks can take many minutes — still working in the same genre.",
+  },
+  {
+    afterMs: 480_000,
+    label: "Keeping Find similar going",
+    detail: "Preferring a complete list over cutting short. Hang tight.",
+  },
+  {
+    afterMs: 600_000,
+    label: "Long thorough pass",
+    detail: "Still matching product pages and ideas — this is taking the time it needs.",
+  },
+  {
+    afterMs: 720_000,
+    label: "Wrapping a deep similar search",
+    detail: "Almost at the host limit — finishing invent and Buy checks when we can.",
+  },
 ];
 
 const SIMILAR_LATE_WIP_DETAILS = [
@@ -155,11 +196,11 @@ function formatElapsedClock(elapsedMs: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-/** Client wait aligned under server maxDuration (300s) so long niche searches aren't cut early. */
-const SEARCH_CLIENT_TIMEOUT_MS = 290_000;
-
 /** Only a near-instant drop counts as a real connection blip. */
 const SHORT_NETWORK_BLIP_MS = 8_000;
+
+/** Treat waits past this as deep hunts interrupted mid-flight (not a quick miss). */
+const DEEP_HUNT_INTERRUPT_MS = 180_000;
 
 function searchWaitErrorMessage(
   error: unknown,
@@ -177,12 +218,12 @@ function searchWaitErrorMessage(
     return "Couldn’t reach GiftGuru360 — check your connection and try again.";
   }
   if (mode === "similar") {
-    return isAbort || elapsedMs >= 90_000
-      ? "Find similar was still working when we were cut off. Try again — nearby picks can take a few minutes."
+    return isAbort || elapsedMs >= DEEP_HUNT_INTERRUPT_MS
+      ? "Find similar was still working when the request stopped. Try again — nearby picks are allowed to take many minutes."
       : "We were still finding similar gifts when the request stopped. Give it another try — this wasn’t a quick miss.";
   }
-  return isAbort || elapsedMs >= 120_000
-    ? "That specific search was still working when we were cut off. Try again — detailed gift hunts can take a few minutes."
+  return isAbort || elapsedMs >= DEEP_HUNT_INTERRUPT_MS
+    ? "That specific search was still working when the request stopped. Try again — detailed gift hunts are allowed to take many minutes."
     : "We were still searching when the request stopped. Give it another try — this wasn’t a quick miss.";
 }
 
