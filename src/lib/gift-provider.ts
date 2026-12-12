@@ -224,16 +224,19 @@ function aiFail(
 
 /**
  * Soft wall-clock for the primary search→invent→verify pipeline.
- * Route maxDuration is 180s — leave headroom so we return ideas instead of
- * an empty host cut-off when niche invent + verify stack up.
+ * Route maxDuration is 300s — leave a little headroom for the response, but
+ * do not cut niche searches short: prefer finishing invent + Buy verify.
  */
-export const PIPELINE_SOFT_DEADLINE_MS = 150_000;
+export const PIPELINE_SOFT_DEADLINE_MS = 280_000;
 
-/** Keep at least this much for a short verify (or skip verify if less remains). */
-const VERIFY_RESERVE_MS = 18_000;
+/** Reserve for Buy verify after invent / last-chance (keep verify in the plan). */
+const VERIFY_RESERVE_MS = 55_000;
 
-/** Minimum remaining time to attempt a last-chance invent after a miss. */
-const LAST_CHANCE_MIN_REMAINING_MS = 40_000;
+/**
+ * Only skip last-chance invent when almost out of soft deadline (near host cut).
+ * Specific searches are allowed to take longer — do not rush past invent.
+ */
+const LAST_CHANCE_MIN_REMAINING_MS = 70_000;
 
 export function msUntilPipelineDeadline(
   startedAtMs: number,
@@ -1043,8 +1046,8 @@ async function searchWithAi(
     // Never multi-angle after search.
     // Critical: invent aborts must NOT be swallowed into [] silently — that
     // masked live timeouts as ai_empty after PR #26.
-    // Soft deadline: niche searches used to stack invent timeout + last-chance
-    // + full verify past route maxDuration (180s) → empty timeout for shoppers.
+    // Soft deadline tracks remaining room under route maxDuration (300s).
+    // Niche searches are allowed to run long — we still finish invent + Buy verify.
     const pipelineStartedAt = Date.now();
     const inventPromise = inventGapIdeasOutcome(
       apiKey,
@@ -1126,9 +1129,9 @@ async function searchWithAi(
       return aiFail(inventOutcome.failReason, inventOutcome.failDetail);
     }
 
-    // Last chance: if search missed and parallel invent also came back empty
-    // (timeout/empty), try one fuller invent — only when the soft deadline
-    // still has room (niche invent timeouts used to burn the whole route).
+    // Last chance: if search missed and parallel invent also came back empty,
+    // try one fuller invent. Specific searches may take longer — keep going
+    // whenever soft deadline still has invent + verify room.
     let lastChanceTimedOut = false;
     let lastChanceFail: AiUnavailableReason | undefined;
     let lastChanceDetail: string | undefined;
@@ -1155,7 +1158,7 @@ async function searchWithAi(
         lastChanceDetail = lastChance.failDetail;
       } else {
         console.warn(
-          "Skipping last-chance invent — pipeline budget too low after miss",
+          "Skipping last-chance invent — only near hard host cut-off",
           { remaining },
         );
       }

@@ -18,21 +18,22 @@ function main() {
     "full budget at t0",
   );
   assert(
-    msUntilPipelineDeadline(started, started + 140_000) === 10_000,
-    "10s left after 140s",
+    msUntilPipelineDeadline(started, started + 140_000) ===
+      PIPELINE_SOFT_DEADLINE_MS - 140_000,
+    "remaining after 140s",
   );
   assert(
-    msUntilPipelineDeadline(started, started + 200_000) === 0,
+    msUntilPipelineDeadline(started, started + 400_000) === 0,
     "clamped at 0 past deadline",
   );
 
   const skip = planVerifyPasses(8_000);
-  assert(skip.skip, "low budget skips verify");
+  assert(skip.skip, "near cut-off skips verify");
 
   const mid = planVerifyPasses(40_000);
-  assert(!mid.skip, "40s should run verify");
+  assert(!mid.skip, "40s should still run Buy verify");
   assert(mid.firstPassMs > 0, "first pass budget");
-  assert(mid.openRetryMs === 0, "40s should not open-retry");
+  assert(mid.openRetryMs > 0, "keep open retry when splitting 40s");
 
   const rich = planVerifyPasses(80_000);
   assert(!rich.skip && rich.openRetryMs > 0, "80s allows open retry");

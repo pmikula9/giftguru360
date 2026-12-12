@@ -45,20 +45,32 @@ const PRIMARY_PROGRESS_STEPS: Array<{ afterMs: number; label: string; detail: st
   },
   {
     afterMs: 75_000,
-    label: "Still searching",
-    detail: "Good searches sometimes take a couple of minutes. Hang tight — we’re still working.",
+    label: "Still working on this search",
+    detail: "Very specific gifts can take a few minutes. We’re still looking — hang tight.",
   },
   {
-    afterMs: 110_000,
-    label: "Almost there",
-    detail: "Wrapping up the best matches we found. Thanks for waiting.",
+    afterMs: 120_000,
+    label: "Checking more retailers",
+    detail: "Digging for exact product pages that fit the details you typed.",
   },
   {
-    afterMs: 140_000,
-    label: "Finishing your list",
-    detail:
-      "Very specific gifts can take longer — returning ideas as soon as they’re ready.",
+    afterMs: 180_000,
+    label: "Confirming buyable matches",
+    detail: "Attaching real product links where we can. Still in progress.",
   },
+  {
+    afterMs: 240_000,
+    label: "Finishing a thorough pass",
+    detail: "Almost done wrapping the list — specific requests get a longer look on purpose.",
+  },
+];
+
+/** Rotating WIP lines after the last staged step so long waits stay “alive”. */
+const PRIMARY_LATE_WIP_DETAILS = [
+  "Still working — specific gift hunts often take longer than a quick search.",
+  "We’re not stuck: still matching brands, collections, and product pages.",
+  "Hang tight — finishing invent + buy-link checks for this request.",
+  "In progress: preferring real product pages over rushing an empty result.",
 ];
 
 const SIMILAR_PROGRESS_STEPS = [
@@ -77,6 +89,11 @@ const SIMILAR_PROGRESS_STEPS = [
     label: "Still searching",
     detail: "Similar picks can take a little longer. Still working.",
   },
+  {
+    afterMs: 70_000,
+    label: "Still working on similar picks",
+    detail: "In progress — keeping the same genre while we dig for more.",
+  },
 ];
 
 const EXPAND_PROGRESS_STEPS = [
@@ -90,12 +107,25 @@ const EXPAND_PROGRESS_STEPS = [
     label: "Still expanding",
     detail: "Inventing another batch while skipping duplicates. Hang tight.",
   },
+  {
+    afterMs: 45_000,
+    label: "Still working on more ideas",
+    detail: "In progress — building another batch without repeats.",
+  },
 ];
 
 function progressStepsFor(mode: SearchProgressMode) {
   if (mode === "similar") return SIMILAR_PROGRESS_STEPS;
   if (mode === "expand") return EXPAND_PROGRESS_STEPS;
   return PRIMARY_PROGRESS_STEPS;
+}
+
+function formatElapsedClock(elapsedMs: number): string {
+  const totalSec = Math.max(0, Math.floor(elapsedMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins <= 0) return `${Math.max(1, secs)}s`;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
 function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
@@ -111,7 +141,7 @@ function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
     const started = Date.now();
     const id = window.setInterval(() => {
       setElapsedMs(Date.now() - started);
-    }, 500);
+    }, 400);
     return () => window.clearInterval(id);
   }, [active, mode]);
 
@@ -123,13 +153,33 @@ function useStagedSearchProgress(active: boolean, mode: SearchProgressMode) {
     0,
     steps.findIndex((step) => step.label === current.label),
   );
+  const lastStepAt = steps[steps.length - 1]?.afterMs ?? 0;
+  const pastLastStep = elapsedMs >= lastStepAt;
+  let detail = current.detail;
+  if (mode === "primary" && pastLastStep && PRIMARY_LATE_WIP_DETAILS.length) {
+    const tick = Math.floor((elapsedMs - lastStepAt) / 18_000);
+    detail =
+      PRIMARY_LATE_WIP_DETAILS[tick % PRIMARY_LATE_WIP_DETAILS.length] ||
+      current.detail;
+  }
+
+  // Keep the bar creeping during long niche waits so it never looks frozen.
+  const barPct = Math.min(
+    96,
+    10 +
+      (stepIndex / Math.max(steps.length - 1, 1)) * 62 +
+      Math.min(18, elapsedMs / 8_000) +
+      (pastLastStep ? Math.min(8, (elapsedMs - lastStepAt) / 20_000) : 0),
+  );
 
   return {
     elapsedMs,
     label: current.label,
-    detail: current.detail,
+    detail,
     stepIndex,
     stepCount: steps.length,
+    pastLastStep,
+    barPct,
   };
 }
 
@@ -143,11 +193,15 @@ function SearchProgressStatus({
   const progress = useStagedSearchProgress(active, mode);
   if (!active) return null;
 
-  const seconds = Math.max(1, Math.round(progress.elapsedMs / 1000));
+  const clock = formatElapsedClock(progress.elapsedMs);
 
   return (
     <div
-      className="search-progress fade mt-5"
+      className={
+        progress.pastLastStep
+          ? "search-progress search-progress--long fade mt-5"
+          : "search-progress fade mt-5"
+      }
       role="status"
       aria-live="polite"
       aria-busy="true"
@@ -155,7 +209,7 @@ function SearchProgressStatus({
       <div className="search-progress__pulse" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="text-sm tracking-[0.14em] text-champagne uppercase">
-          Working · {seconds}s
+          Still working · {clock}
         </p>
         <p className="mt-1.5 font-[family-name:var(--font-fraunces)] text-xl text-foam sm:text-2xl">
           {progress.label}…
@@ -168,14 +222,12 @@ function SearchProgressStatus({
           aria-hidden="true"
         >
           <div
-            className="search-progress__bar"
-            style={{
-              width: `${Math.min(
-                92,
-                12 + (progress.stepIndex / Math.max(progress.stepCount - 1, 1)) * 70 +
-                  Math.min(18, progress.elapsedMs / 6000),
-              )}%`,
-            }}
+            className={
+              progress.pastLastStep
+                ? "search-progress__bar search-progress__bar--indeterminate"
+                : "search-progress__bar"
+            }
+            style={{ width: `${progress.barPct}%` }}
           />
         </div>
       </div>

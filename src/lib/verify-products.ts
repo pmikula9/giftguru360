@@ -729,23 +729,39 @@ export function planVerifyPasses(budgetMs: number | undefined): {
   openRetryMs: number;
   lookupBatch: number;
 } {
-  const MIN_VERIFY_MS = 12_000;
-  if (budgetMs != null && budgetMs < MIN_VERIFY_MS) {
+  // Only skip Buy verify when the host is about to cut us off — never as a
+  // strategy to “beat the deadline” on niche searches.
+  const HARD_SKIP_MS = 10_000;
+  const OPEN_RETRY_MS = 25_000;
+  const full = VERIFY_TIMEOUT_MS + OPEN_RETRY_MS;
+
+  if (budgetMs != null && budgetMs < HARD_SKIP_MS) {
     return { skip: true, firstPassMs: 0, openRetryMs: 0, lookupBatch: 0 };
   }
-  const available =
-    budgetMs == null
-      ? VERIFY_TIMEOUT_MS + 25_000
-      : Math.max(0, budgetMs);
+
+  const available = budgetMs == null ? full : budgetMs;
+  // Prefer both passes whenever possible.
+  if (available >= full) {
+    return {
+      skip: false,
+      firstPassMs: VERIFY_TIMEOUT_MS,
+      openRetryMs: OPEN_RETRY_MS,
+      lookupBatch: VERIFY_LOOKUP_BATCH,
+    };
+  }
+
+  // Split remaining time: keep a first pass, then whatever is left for open retry.
   const firstPassMs = Math.min(
     VERIFY_TIMEOUT_MS,
-    Math.max(MIN_VERIFY_MS, available - 8_000),
+    Math.max(HARD_SKIP_MS, available - Math.min(OPEN_RETRY_MS, available / 2)),
   );
-  const leftover = Math.max(0, available - firstPassMs);
-  const openRetryMs = leftover >= 15_000 ? Math.min(25_000, leftover) : 0;
-  const lookupBatch =
-    available < 20_000 ? Math.min(4, VERIFY_LOOKUP_BATCH) : VERIFY_LOOKUP_BATCH;
-  return { skip: false, firstPassMs, openRetryMs, lookupBatch };
+  const openRetryMs = Math.max(0, available - firstPassMs);
+  return {
+    skip: false,
+    firstPassMs,
+    openRetryMs,
+    lookupBatch: VERIFY_LOOKUP_BATCH,
+  };
 }
 
 async function verifyWithGrok(
