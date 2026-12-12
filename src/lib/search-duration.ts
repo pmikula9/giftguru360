@@ -9,7 +9,11 @@
  * request 800 so capable hosts keep working.
  */
 
-/** Route segment maxDuration (seconds) for POST /api/gifts. */
+/**
+ * Route segment maxDuration (seconds) for POST /api/gifts.
+ * Must match the numeric literal `export const maxDuration = 800` in
+ * `src/app/api/gifts/route.ts` (Next requires a static number there).
+ */
 export const GIFTS_ROUTE_MAX_DURATION_SEC = 800;
 
 export const GIFTS_ROUTE_MAX_DURATION_MS = GIFTS_ROUTE_MAX_DURATION_SEC * 1000;
