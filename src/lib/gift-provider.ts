@@ -253,7 +253,10 @@ export function msUntilPipelineDeadline(
 
 async function withFirstPageVerify(
   result: GiftSearchResult,
-  options?: { budgetMs?: number },
+  options?: {
+    budgetMs?: number;
+    onPartial?: (result: GiftSearchResult) => void;
+  },
 ): Promise<GiftSearchResult> {
   if (result.status !== "results" || !result.ideas.length) return result;
   // Expand stays invent-only (Load more). Find similar now verifies PDPs.
@@ -262,6 +265,12 @@ async function withFirstPageVerify(
   const missingBuy = leading.filter((idea) => !idea.url);
   // First page already shoppable, or nothing left to look up.
   if (!missingBuy.length) return result;
+  // Show ideas immediately while Buy lookup runs — prefer ideas over silence.
+  try {
+    options?.onPartial?.(result);
+  } catch (error) {
+    console.error("Gift search onPartial error", error);
+  }
   // Soft-fail open: verify attaches Buy only on strict title matches and
   // never drops ideas. When budget is tight, skip so ideas still return.
   try {
@@ -1066,7 +1075,10 @@ async function searchWithAi(
               note,
               moreAvailable: true,
             },
-            { budgetMs: similarRemaining() },
+            {
+              budgetMs: similarRemaining(),
+              onPartial: options?.onPartial,
+            },
           ),
         };
       };
@@ -1170,7 +1182,7 @@ async function searchWithAi(
             provider: "ai",
             moreAvailable: true,
           },
-          { budgetMs: 55_000 },
+          { budgetMs: 55_000, onPartial: options?.onPartial },
         ),
       };
     }
@@ -1230,7 +1242,10 @@ async function searchWithAi(
             moreAvailable: true,
             note: `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"} that fit this request.`,
           },
-          { budgetMs: msUntilPipelineDeadline(pipelineStartedAt) },
+          {
+            budgetMs: msUntilPipelineDeadline(pipelineStartedAt),
+            onPartial: options?.onPartial,
+          },
         ),
       };
     }
@@ -1340,7 +1355,10 @@ async function searchWithAi(
             ? `Found ${shoppable} shoppable product page${shoppable === 1 ? "" : "s"}; filled remaining slots with concrete ideas.`
             : "Personalized ideas for this request (product pages were scarce — concrete fill-ins included).",
         },
-        { budgetMs: msUntilPipelineDeadline(pipelineStartedAt) },
+        {
+          budgetMs: msUntilPipelineDeadline(pipelineStartedAt),
+          onPartial: options?.onPartial,
+        },
       ),
     };
   } catch (error) {
@@ -1420,12 +1438,15 @@ async function searchSample(
   if (!expanding) {
     // Sample catalog already carries curated PDPs; still run verify no-op path
     // only when Buy is missing so behavior stays consistent.
-    return withFirstPageVerify({
-      ...matched,
-      ideas: ranked,
-      status: "results",
-      moreAvailable: true,
-    });
+    return withFirstPageVerify(
+      {
+        ...matched,
+        ideas: ranked,
+        status: "results",
+        moreAvailable: true,
+      },
+      { onPartial: options?.onPartial },
+    );
   }
 
   const ideas = filterExpandedIdeas(

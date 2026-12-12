@@ -12,6 +12,7 @@ import {
 } from "@/lib/feedback";
 import { allowGiftSearch } from "@/lib/gift-rate-limit";
 import { giftProvider } from "@/lib/gift-provider";
+import { streamGiftsNdjson } from "@/lib/gifts-stream";
 import { getPersonForOwner, trimField } from "@/lib/people";
 import type { SimilarGiftSeed } from "@/lib/types";
 
@@ -69,46 +70,57 @@ export async function POST(request: Request) {
     );
   }
 
+  let body: {
+    query?: unknown;
+    forceResults?: unknown;
+    similarTo?: unknown;
+    expand?: unknown;
+    excludeIdeas?: unknown;
+    dislikedTitles?: unknown;
+    likedTitles?: unknown;
+    personId?: unknown;
+    sessionFeedback?: unknown;
+    allowSampleFallback?: unknown;
+  };
   try {
-    const body = (await request.json()) as {
-      query?: unknown;
-      forceResults?: unknown;
-      similarTo?: unknown;
-      expand?: unknown;
-      excludeIdeas?: unknown;
-      dislikedTitles?: unknown;
-      likedTitles?: unknown;
-      personId?: unknown;
-      sessionFeedback?: unknown;
-      allowSampleFallback?: unknown;
-    };
-    const query = typeof body.query === "string" ? body.query : "";
-    const forceResults = body.forceResults === true;
-    const expand = body.expand === true;
-    const allowSampleFallback = body.allowSampleFallback === true;
-    const similarTo = parseSimilarTo(body.similarTo);
-    const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
-    const personId = trimField(body.personId, 80);
-    // With a linked person, ignore client session thumbs so Person A's votes
-    // never steer Person B (DB taste memory for that personId is enough).
-    const sessionFeedback = personId
-      ? []
-      : normalizeSessionSignals(body.sessionFeedback);
+    body = (await request.json()) as typeof body;
+  } catch {
+    return jsonPrivate(
+      { error: "Something went wrong finding gifts. Try again." },
+      { status: 500 },
+    );
+  }
 
-    if (!similarTo && !query.trim()) {
-      return jsonPrivate(
-        { error: "Please describe the gift you’re looking for." },
-        { status: 400 },
-      );
-    }
+  const query = typeof body.query === "string" ? body.query : "";
+  const forceResults = body.forceResults === true;
+  const expand = body.expand === true;
+  const allowSampleFallback = body.allowSampleFallback === true;
+  const similarTo = parseSimilarTo(body.similarTo);
+  const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
+  const personId = trimField(body.personId, 80);
+  // With a linked person, ignore client session thumbs so Person A's votes
+  // never steer Person B (DB taste memory for that personId is enough).
+  const sessionFeedback = personId
+    ? []
+    : normalizeSessionSignals(body.sessionFeedback);
 
-    if (query.length > 800) {
-      return jsonPrivate(
-        { error: "Keep your request under 800 characters." },
-        { status: 400 },
-      );
-    }
+  if (!similarTo && !query.trim()) {
+    return jsonPrivate(
+      { error: "Please describe the gift you’re looking for." },
+      { status: 400 },
+    );
+  }
 
+  if (query.length > 800) {
+    return jsonPrivate(
+      { error: "Keep your request under 800 characters." },
+      { status: 400 },
+    );
+  }
+
+  // Stream NDJSON with immediate first byte + heartbeats so CDN/proxies do not
+  // idle-timeout while search+invent+verify run (measured ~61s silent wait).
+  return streamGiftsNdjson(async (emit) => {
     let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
     if (personId) {
       // Soft-fail taste memory: a DB blip must not 500 the whole gift search.
@@ -133,6 +145,7 @@ export async function POST(request: Request) {
       tasteMemory.filter((s) => s.vote === "down").map((s) => s.title),
     );
 
+    const feedbackByTitle = votesByTitleKey(tasteMemory);
     const result = await giftProvider.search(query, {
       forceResults: forceResults || expand,
       similarTo,
@@ -142,16 +155,20 @@ export async function POST(request: Request) {
       likedTitles,
       tasteMemory,
       allowSampleFallback,
+      onPartial: (partial) => {
+        if (partial.status !== "results" || !partial.ideas.length) return;
+        emit({
+          type: "partial",
+          result: partial,
+          feedbackByTitle,
+        });
+      },
     });
 
-    return jsonPrivate({
-      ...result,
-      feedbackByTitle: votesByTitleKey(tasteMemory),
+    emit({
+      type: "result",
+      result,
+      feedbackByTitle,
     });
-  } catch {
-    return jsonPrivate(
-      { error: "Something went wrong finding gifts. Try again." },
-      { status: 500 },
-    );
-  }
+  });
 }

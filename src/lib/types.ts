@@ -151,6 +151,11 @@ export type GiftSearchOptions = {
    * primary “successful” search.
    */
   allowSampleFallback?: boolean;
+  /**
+   * Optional mid-pipeline callback: emit usable ideas before Buy verify
+   * finishes so the UI can show a partial page while PDPs attach.
+   */
+  onPartial?: (result: GiftSearchResult) => void;
 };
 
 export type GiftSearchProvider = {

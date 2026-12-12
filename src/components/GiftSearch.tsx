@@ -11,6 +11,7 @@ import {
   type TasteMemorySignal,
 } from "@/lib/feedback-signals";
 import { storeNameFromUrl } from "@/lib/buy-links";
+import { readGiftsApiResponse } from "@/lib/gifts-stream";
 import { PAGE_SIZE } from "@/lib/pagination";
 import { SEARCH_CLIENT_TIMEOUT_MS } from "@/lib/search-duration";
 import type { GiftResultIdea, GiftSearchResult } from "@/lib/types";
@@ -624,7 +625,10 @@ export function GiftSearch() {
     try {
       const response = await fetch("/api/gifts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/x-ndjson, application/json",
+        },
         signal: controller.signal,
         body: JSON.stringify({
           query: trimmed || similarTo?.name || "",
@@ -648,32 +652,38 @@ export function GiftSearch() {
             : undefined,
         }),
       });
-      let data: (GiftSearchResult & { error?: string; reason?: string }) | null =
-        null;
-      try {
-        data = (await response.json()) as GiftSearchResult & {
-          error?: string;
-          reason?: string;
-        };
-      } catch (parseError) {
+      const parsed = await readGiftsApiResponse(response, {
+        signal: controller.signal,
+        onPartial: (partial) => {
+          // Show ideas as soon as the stream has a usable page — keep WIP if
+          // a final upgrade arrives.
+          if (partial.status === "results" && partial.ideas.length) {
+            setResult(partial);
+            setPage(1);
+            setError(null);
+          }
+        },
+      });
+      if (!parsed.ok) {
         setResult(null);
         setPage(1);
         setError(
           !response.ok
             ? giftsHttpErrorMessage(
                 response,
-                null,
+                parsed.data,
                 Date.now() - waitStarted,
                 waitMode,
               )
             : searchWaitErrorMessage(
-                parseError,
+                parsed.parseError ?? new Error("stream"),
                 Date.now() - waitStarted,
                 waitMode,
               ),
         );
         return;
       }
+      const data = parsed.data;
 
       if (!response.ok) {
         setResult(null);
@@ -827,7 +837,10 @@ export function GiftSearch() {
 
       const response = await fetch("/api/gifts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/x-ndjson, application/json",
+        },
         signal: controller.signal,
         body: JSON.stringify({
           query: searchQuery || seed?.name || result.similarTo?.name || "",
@@ -859,25 +872,25 @@ export function GiftSearch() {
                 : undefined,
         }),
       });
-      let data: (GiftSearchResult & { error?: string; reason?: string }) | null =
-        null;
-      try {
-        data = (await response.json()) as GiftSearchResult & {
-          error?: string;
-          reason?: string;
-        };
-      } catch (parseError) {
+      const parsed = await readGiftsApiResponse(response, {
+        signal: controller.signal,
+      });
+      if (!parsed.ok) {
         setError(
           !response.ok
             ? giftsHttpErrorMessage(
                 response,
-                null,
+                parsed.data,
                 Date.now() - waitStarted,
               )
-            : searchWaitErrorMessage(parseError, Date.now() - waitStarted),
+            : searchWaitErrorMessage(
+                parsed.parseError ?? new Error("stream"),
+                Date.now() - waitStarted,
+              ),
         );
         return;
       }
+      const data = parsed.data;
 
       if (!response.ok) {
         const message = giftsHttpErrorMessage(
