@@ -4,12 +4,14 @@
 import { giftProvider } from "../src/lib/gift-provider";
 
 async function main() {
+  // Use Dinnerware (common invent/UI label) — must still keep China/Porcelain
+  // search PDPs and attach Buy (genre aisle normalization regression guard).
   const seed = {
     id: "seed-rc",
-    name: "Royal Copenhagen Blue Fluted Plain Dinner Plate",
-    category: "China",
-    priceApprox: 95,
-    whyItFits: "Classic Danish porcelain dinner plate in Blue Fluted Plain.",
+    name: "Royal Copenhagen Blue Fluted Mega Square Dish",
+    category: "Dinnerware",
+    priceApprox: 120,
+    whyItFits: "Classic Danish porcelain serving dish in Blue Fluted Mega.",
   };
 
   const t0 = Date.now();
