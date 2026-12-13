@@ -1,4 +1,4 @@
-import { jsonPrivate, requirePerson } from "@/lib/auth";
+import { jsonPrivate, requireAccount } from "@/lib/auth";
 import {
   clearIdeaFeedback,
   listFeedbackForPerson,
@@ -19,7 +19,7 @@ function parseVote(raw: unknown): FeedbackVote | "clear" | null {
  * GET  — ?personId=… list remembered feedback for that person.
  */
 export async function GET(request: Request) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   const personId = new URL(request.url).searchParams.get("personId")?.trim() || "";
@@ -43,7 +43,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   try {

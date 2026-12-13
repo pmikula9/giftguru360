@@ -18,13 +18,15 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 3. Specific requests return personalized ideas from AI (when `GIFTGURU_AI_API_KEY` is set) or a curated sample catalog.
 4. Results show a product photo, why it fits, approximate price, and a **Buy** link when a real product-detail page is known (never a store search URL). Grok invents unique ideas from the shopper’s inputs — there is no fixed catalog allowlist on the AI path. Ideas stay in the list even without a product page; Buy is hidden until a real PDP is known.
 5. Each idea has **Find similar** — seeds from that idea’s title, why-it-fits, category, and price band (a Buy URL is not required) and returns same-genre alternatives while excluding the exact same item.
-6. When signed in (private Cursor app), open **People** to create profiles for people you buy gifts for, then tap **Save to list** on any idea (including Find similar results) to keep title, photo, buy link, price, and notes on that person’s list.
+6. Create an account (email and password) and open **People** to save profiles for people you buy gifts for. Tap **Save to list** on any idea (including Find similar results) to keep title, photo, buy link, price, and notes on that person’s list. Guests can still search without an account.
 
 ## People profiles & saved lists
 
-- Sign-in comes from the published app’s Cursor gate — no separate login system.
-- Profiles store name, relationship, occasions, interests, and notes.
-- Saved gifts are keyed to your Cursor identity (`sub`) and survive reloads via Postgres (`DATABASE_URL` on publish; local PGlite when unset).
+- Accounts belong to this app: register and sign in with email and password. Anyone can create one; it is not limited to Cursor accounts.
+- Guests can search. Saving a person, opening **People**, and saving gift ideas require sign-in.
+- Each account only sees the profiles, gift lists, and thumbs it saved.
+- Profiles store name, relationship, occasions, interests, and notes. Each profile has **Find gifts**, which starts a search from those saved details.
+- Rows are keyed to the account id and survive reloads via Postgres (`DATABASE_URL` on publish; local PGlite when unset).
 
 ## Plug in Grok (xAI)
 

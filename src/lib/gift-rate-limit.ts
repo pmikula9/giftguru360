@@ -2,8 +2,8 @@
  * Per-viewer / per-IP throttle for paid gift search (Grok).
  * In-memory only — enough to blunt abuse on a single instance.
  *
- * Public apps have no Cursor gate, so limits must be tight enough that a
- * shared URL cannot burn unbounded API spend. Buckets are pruned so the
+ * Guests are limited by IP. Signed-in accounts get a slightly higher cap.
+ * Buckets are pruned so the
  * maps cannot grow without bound.
  */
 

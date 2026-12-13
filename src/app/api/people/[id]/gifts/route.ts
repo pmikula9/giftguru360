@@ -1,4 +1,4 @@
-import { jsonPrivate, newId, requirePerson } from "@/lib/auth";
+import { jsonPrivate, newId, requireAccount } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import {
   getPersonForOwner,
@@ -27,7 +27,7 @@ function sanitizeUrl(value: unknown, max = 2000): string | null {
 }
 
 export async function GET(request: Request, context: RouteContext) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   const { id } = await context.params;
@@ -47,7 +47,7 @@ export async function GET(request: Request, context: RouteContext) {
 }
 
 export async function POST(request: Request, context: RouteContext) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   const { id: personId } = await context.params;

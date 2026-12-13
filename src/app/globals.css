@@ -659,6 +659,12 @@ body {
   background: rgba(212, 176, 122, 0.1);
 }
 
+button.nav-link {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
 .ghost-btn {
   display: inline-flex;
   align-items: center;

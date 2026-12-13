@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PersonForm } from "@/components/PersonForm";
+import { SignInPrompt } from "@/components/SignInPrompt";
 import { SiteHeader } from "@/components/SiteHeader";
 import { personSearchHref } from "@/lib/person-search-query";
 import {
@@ -49,13 +50,27 @@ export function PersonDetail({ personId }: { personId: string }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<PersonFormValues>(emptyPersonForm());
   const [busy, setBusy] = useState(false);
+  const [needsAuth, setNeedsAuth] = useState(false);
 
   async function load() {
     setLoading(true);
     setError(null);
     try {
+      const meResponse = await fetch("/api/me", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      const me = (await meResponse.json()) as { signedIn?: boolean };
+      if (!me.signedIn) {
+        setNeedsAuth(true);
+        setPerson(null);
+        setGifts([]);
+        setFeedback([]);
+        return;
+      }
       const response = await fetch(`/api/people/${personId}`, {
         cache: "no-store",
+        credentials: "same-origin",
       });
       const data = (await response.json()) as {
         person?: PersonProfile;
@@ -63,6 +78,14 @@ export function PersonDetail({ personId }: { personId: string }) {
         feedback?: IdeaFeedbackSummary[];
         error?: string;
       };
+      if (response.status === 401) {
+        setNeedsAuth(true);
+        setPerson(null);
+        setGifts([]);
+        setFeedback([]);
+        return;
+      }
+      setNeedsAuth(false);
       if (!response.ok || !data.person) {
         setError(data.error || "Person not found.");
         setPerson(null);
@@ -165,6 +188,10 @@ export function PersonDetail({ personId }: { personId: string }) {
 
         {loading ? (
           <p className="mt-8 text-mist">Loading profile…</p>
+        ) : needsAuth ? (
+          <div className="mt-8">
+            <SignInPrompt nextPath={`/people/${personId}`} />
+          </div>
         ) : !person ? (
           <p className="mt-8 text-[color:var(--danger)]" role="alert">
             {error || "Person not found."}

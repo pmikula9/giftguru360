@@ -3,22 +3,28 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
-let pool: pg.Pool | undefined;
-let local: Promise<PGlite> | undefined;
+// Next can load this module more than once. Share one database across copies.
+const cache = globalThis as unknown as {
+  giftguruDbPool?: pg.Pool;
+  giftguruDbLocal?: Promise<PGlite>;
+};
 
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
   if (databaseUrl !== "") {
-    pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    return (await pool.query(text, params)).rows as T[];
+    cache.giftguruDbPool ??= new pg.Pool({
+      connectionString: databaseUrl,
+      max: 5,
+    });
+    return (await cache.giftguruDbPool.query(text, params)).rows as T[];
   }
-  local ??= startLocal().catch((error: unknown) => {
-    local = undefined;
+  cache.giftguruDbLocal ??= startLocal().catch((error: unknown) => {
+    cache.giftguruDbLocal = undefined;
     throw error;
   });
-  return (await (await local).query<T>(text, params)).rows;
+  return (await (await cache.giftguruDbLocal).query<T>(text, params)).rows;
 }
 
 async function startLocal(): Promise<PGlite> {
