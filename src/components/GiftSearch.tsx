@@ -247,10 +247,11 @@ function giftsHttpErrorMessage(
     lower === "sign_in_required" ||
     lower === "unauthorized"
   ) {
-    return "Sign in to search for gifts.";
+    // Gift search itself is public; this can still appear if a proxy gates the app.
+    return "Couldn’t start that search — refresh and try again.";
   }
   if (response.status === 403 || lower === "not_a_person") {
-    return "Sign in with a personal account to search for gifts.";
+    return "Couldn’t start that search — refresh and try again.";
   }
   if (response.status === 429) {
     return raw && !isOpaqueErrorCode(raw)
