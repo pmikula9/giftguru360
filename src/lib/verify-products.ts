@@ -13,6 +13,7 @@
  * search-products.ts — this module only backfills invent gaps on page 1.
  */
 
+import { noteGrokUsage, noteShoppingLookup } from "./api-spend";
 import { resolveBuyLink } from "./buy-links";
 import { sanitizeImageUrl } from "./image-urls";
 import { PAGE_SIZE } from "./pagination";
@@ -385,6 +386,7 @@ async function lookupRainforest(title: string, apiKey: string): Promise<LookupHi
     signal: AbortSignal.timeout(SHOPPING_IDEA_TIMEOUT_MS),
   });
   if (!response.ok) return null;
+  noteShoppingLookup();
 
   const data = (await response.json()) as {
     search_results?: Array<{
@@ -423,6 +425,7 @@ async function lookupSerpApi(title: string, apiKey: string): Promise<LookupHit |
     signal: AbortSignal.timeout(SHOPPING_IDEA_TIMEOUT_MS),
   });
   if (!response.ok) return null;
+  noteShoppingLookup();
 
   const data = (await response.json()) as {
     organic_results?: Array<{
@@ -699,12 +702,14 @@ async function runGrokVerifyPass(
 
     const data = (await response.json()) as {
       output_text?: unknown;
+      usage?: unknown;
       output?: Array<{
         type?: string;
         content?: Array<{ type?: string; text?: string }>;
         action?: { sources?: Array<{ type?: string; url?: string }> };
       }>;
     };
+    noteGrokUsage(data.usage);
 
     const parsed = parseJsonObject(extractResponseText(data));
     return applyVerifyMatches(ideas, needLookup, parsed?.matches || []);

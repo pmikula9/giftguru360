@@ -1,3 +1,4 @@
+import { noteGrokUsage } from "./api-spend";
 import { anglesFromQuery, filterNearDuplicatesOf } from "./diversity";
 import { mapIdeasWithReliableBuyLinks, type AiIdeaInput } from "./enrich-buy-links";
 import {
@@ -588,7 +589,9 @@ async function callGrokChatOnce(
 
   const data = (await response.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
+    usage?: unknown;
   };
+  noteGrokUsage(data.usage);
   const content = data.choices?.[0]?.message?.content;
   if (!content) return null;
 
