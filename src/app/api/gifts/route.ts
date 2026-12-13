@@ -1,4 +1,9 @@
 import {
+  releaseGiftSearchSpend,
+  reserveGiftSearchSpend,
+  withGiftSearchSpend,
+} from "@/lib/api-spend";
+import {
   clientIp,
   jsonPrivate,
   optionalPerson,
@@ -82,6 +87,19 @@ export async function POST(request: Request) {
     );
   }
 
+  const spendReservation = await reserveGiftSearchSpend();
+  if (!spendReservation) {
+    releaseGiftSearch(rateKey);
+    return jsonPrivate(
+      {
+        error:
+          "GiftGuru360 hit today’s free search budget ($2). Please try again tomorrow.",
+        reason: "daily_spend_cap",
+      },
+      { status: 429 },
+    );
+  }
+
   let body: {
     query?: unknown;
     forceResults?: unknown;
@@ -97,6 +115,7 @@ export async function POST(request: Request) {
   try {
     body = (await request.json()) as typeof body;
   } catch {
+    await releaseGiftSearchSpend(spendReservation);
     releaseGiftSearch(rateKey);
     return jsonPrivate(
       { error: "Something went wrong finding gifts. Try again." },
@@ -119,6 +138,7 @@ export async function POST(request: Request) {
     : normalizeSessionSignals(body.sessionFeedback);
 
   if (!similarTo && !query.trim()) {
+    await releaseGiftSearchSpend(spendReservation);
     releaseGiftSearch(rateKey);
     return jsonPrivate(
       { error: "Please describe the gift you’re looking for." },
@@ -127,6 +147,7 @@ export async function POST(request: Request) {
   }
 
   if (query.length > 800) {
+    await releaseGiftSearchSpend(spendReservation);
     releaseGiftSearch(rateKey);
     return jsonPrivate(
       { error: "Keep your request under 800 characters." },
@@ -138,54 +159,56 @@ export async function POST(request: Request) {
   // idle-timeout while search+invent+verify run (measured ~61s silent wait).
   return streamGiftsNdjson(async (emit) => {
     try {
-      let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
-      if (personId && identity) {
-        // Soft-fail taste memory: a DB blip must not 500 the whole gift search.
-        try {
-          const person = await getPersonForOwner(identity, personId);
-          if (person) {
-            const rows = await listFeedbackForPerson(identity, personId);
-            persistedSignals = rows.map(signalFromRow);
+      await withGiftSearchSpend(spendReservation, async () => {
+        let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
+        if (personId && identity) {
+          // Soft-fail taste memory: a DB blip must not 500 the whole gift search.
+          try {
+            const person = await getPersonForOwner(identity, personId);
+            if (person) {
+              const rows = await listFeedbackForPerson(identity, personId);
+              persistedSignals = rows.map(signalFromRow);
+            }
+          } catch (error) {
+            console.error("Gift search taste-memory lookup failed", error);
           }
-        } catch (error) {
-          console.error("Gift search taste-memory lookup failed", error);
         }
-      }
 
-      const tasteMemory = mergeTasteSignals(persistedSignals, sessionFeedback);
-      const likedTitles = uniqueTitles(
-        sanitizeTitleList(body.likedTitles),
-        tasteMemory.filter((s) => s.vote === "up").map((s) => s.title),
-      );
-      const dislikedTitles = uniqueTitles(
-        sanitizeTitleList(body.dislikedTitles),
-        tasteMemory.filter((s) => s.vote === "down").map((s) => s.title),
-      );
+        const tasteMemory = mergeTasteSignals(persistedSignals, sessionFeedback);
+        const likedTitles = uniqueTitles(
+          sanitizeTitleList(body.likedTitles),
+          tasteMemory.filter((s) => s.vote === "up").map((s) => s.title),
+        );
+        const dislikedTitles = uniqueTitles(
+          sanitizeTitleList(body.dislikedTitles),
+          tasteMemory.filter((s) => s.vote === "down").map((s) => s.title),
+        );
 
-      const feedbackByTitle = votesByTitleKey(tasteMemory);
-      const result = await giftProvider.search(query, {
-        forceResults: forceResults || expand,
-        similarTo,
-        expand,
-        excludeIdeas,
-        dislikedTitles,
-        likedTitles,
-        tasteMemory,
-        allowSampleFallback,
-        onPartial: (partial) => {
-          if (partial.status !== "results" || !partial.ideas.length) return;
-          emit({
-            type: "partial",
-            result: partial,
-            feedbackByTitle,
-          });
-        },
-      });
+        const feedbackByTitle = votesByTitleKey(tasteMemory);
+        const result = await giftProvider.search(query, {
+          forceResults: forceResults || expand,
+          similarTo,
+          expand,
+          excludeIdeas,
+          dislikedTitles,
+          likedTitles,
+          tasteMemory,
+          allowSampleFallback,
+          onPartial: (partial) => {
+            if (partial.status !== "results" || !partial.ideas.length) return;
+            emit({
+              type: "partial",
+              result: partial,
+              feedbackByTitle,
+            });
+          },
+        });
 
-      emit({
-        type: "result",
-        result,
-        feedbackByTitle,
+        emit({
+          type: "result",
+          result,
+          feedbackByTitle,
+        });
       });
     } finally {
       releaseGiftSearch(rateKey);

@@ -254,6 +254,11 @@ function giftsHttpErrorMessage(
     return "Couldn’t start that search — refresh and try again.";
   }
   if (response.status === 429) {
+    if (lower === "daily_spend_cap" || /budget|\$2|tomorrow/i.test(raw)) {
+      return raw && !isOpaqueErrorCode(raw)
+        ? raw
+        : "GiftGuru360 hit today’s free search budget. Please try again tomorrow.";
+    }
     return raw && !isOpaqueErrorCode(raw)
       ? raw
       : "You’re searching a little fast — wait a moment and try again.";

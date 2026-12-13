@@ -62,16 +62,38 @@ export async function optionalViewer(
   };
 }
 
-/** Best-effort client IP for anonymous rate limits (public apps). */
+/**
+ * Client IP for anonymous rate limits.
+ * Prefer host-set headers. Never trust the left-most X-Forwarded-For hop —
+ * clients can spoof that when the platform appends the real peer.
+ */
 export function clientIp(request: Request): string {
+  const real = request.headers.get("x-real-ip")?.trim();
+  if (real) return sanitizeIp(real);
+
+  // Vercel / some hosts set a dedicated forwarded client IP.
+  const vercel = request.headers.get("x-vercel-forwarded-for")?.trim();
+  if (vercel) {
+    const hop = vercel.split(",")[0]?.trim();
+    if (hop) return sanitizeIp(hop);
+  }
+
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const hops = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    // Right-most hop is what the nearest proxy added (not client-spoofable).
+    const last = hops[hops.length - 1];
+    if (last) return sanitizeIp(last);
   }
-  const real = request.headers.get("x-real-ip")?.trim();
-  if (real) return real.slice(0, 64);
+
   return "unknown";
+}
+
+function sanitizeIp(value: string): string {
+  return value.slice(0, 64);
 }
 
 export function newId(): string {

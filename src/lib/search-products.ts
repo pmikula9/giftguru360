@@ -6,6 +6,7 @@
  * Works without shopping API keys. Soft-fails to [] so invent can fill gaps.
  */
 
+import { noteGrokUsage } from "./api-spend";
 import { resolveBuyLink } from "./buy-links";
 import { formatTasteMemoryForPrompt } from "./feedback-signals";
 import { sanitizeImageUrl } from "./image-urls";
@@ -459,7 +460,10 @@ export async function searchShopProducts(
       return [];
     }
 
-    const data = (await response.json()) as ResponsesPayload;
+    const data = (await response.json()) as ResponsesPayload & {
+      usage?: unknown;
+    };
+    noteGrokUsage(data.usage);
     const sourceKeys = collectSearchSourceKeys(data);
 
     const parsedJson = parseGiftJson(extractResponseText(data));
