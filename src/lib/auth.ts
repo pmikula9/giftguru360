@@ -1,14 +1,5 @@
-import {
-  getIdentity,
-  requireIdentity,
-  type PersonIdentity,
-} from "../../cursor/identity";
-
-export type ViewerSummary = {
-  name: string;
-  email: string;
-  simulated: boolean;
-};
+import { accountFromRequest, type Account } from "./accounts";
+import type { ViewerSummary } from "./profile-types";
 
 const noStore = { "cache-control": "private, no-store" };
 
@@ -18,48 +9,64 @@ export function jsonPrivate(data: unknown, init?: ResponseInit): Response {
   return Response.json(data, { ...init, headers });
 }
 
-/** Require a signed-in person (not an API key). Returns identity or a Response. */
-export async function requirePerson(
+export function viewerOf(account: Account): ViewerSummary {
+  return {
+    name: account.name || "You",
+    email: account.email,
+  };
+}
+
+/** Require a signed-in app account. Returns the account or a Response. */
+export async function requireAccount(
   request: Request,
-): Promise<PersonIdentity | Response> {
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) {
-    return Response.json(
-      { error: "Sign in to continue.", reason: "unauthorized" },
+): Promise<Account | Response> {
+  let account: Account | null;
+  try {
+    account = await accountFromRequest(request);
+  } catch (error) {
+    console.error(
+      "Session lookup failed",
+      error instanceof Error ? error.name : "unknown",
+    );
+    return jsonPrivate(
+      { error: "Couldn’t check your session." },
+      { status: 500, headers: noStore },
+    );
+  }
+  if (!account) {
+    return jsonPrivate(
+      {
+        error: "Sign in to see the people you saved.",
+        reason: "unauthorized",
+      },
       { status: 401, headers: noStore },
     );
   }
-  if (identity.kind !== "person") {
-    return Response.json(
-      { error: "This action needs a signed-in person.", reason: "not_a_person" },
-      { status: 403, headers: noStore },
-    );
-  }
-  return identity;
+  return account;
 }
 
 /**
- * Signed-in person when present; null for public / signed-out visitors.
- * Use for routes that must work without Cursor login (e.g. gift search).
+ * Signed-in account when the session cookie is valid; null for guests.
+ * Gift search uses this so visitors can search without an account.
  */
-export async function optionalPerson(
-  request: Request,
-): Promise<PersonIdentity | null> {
-  const identity = await getIdentity(request);
-  if (!identity.verified || identity.kind !== "person") return null;
-  return identity;
+export async function optionalAccount(request: Request): Promise<Account | null> {
+  try {
+    return await accountFromRequest(request);
+  } catch (error) {
+    console.error(
+      "Session lookup failed",
+      error instanceof Error ? error.name : "unknown",
+    );
+    return null;
+  }
 }
 
 export async function optionalViewer(
   request: Request,
 ): Promise<ViewerSummary | null> {
-  const identity = await getIdentity(request);
-  if (!identity.verified || identity.kind !== "person") return null;
-  return {
-    name: identity.name || "You",
-    email: identity.email,
-    simulated: identity.simulated,
-  };
+  const account = await optionalAccount(request);
+  if (!account) return null;
+  return viewerOf(account);
 }
 
 /**
@@ -71,7 +78,6 @@ export function clientIp(request: Request): string {
   const real = request.headers.get("x-real-ip")?.trim();
   if (real) return sanitizeIp(real);
 
-  // Vercel / some hosts set a dedicated forwarded client IP.
   const vercel = request.headers.get("x-vercel-forwarded-for")?.trim();
   if (vercel) {
     const hop = vercel.split(",")[0]?.trim();
@@ -84,7 +90,6 @@ export function clientIp(request: Request): string {
       .split(",")
       .map((part) => part.trim())
       .filter(Boolean);
-    // Right-most hop is what the nearest proxy added (not client-spoofable).
     const last = hops[hops.length - 1];
     if (last) return sanitizeIp(last);
   }

@@ -1,7 +1,6 @@
 export type ViewerSummary = {
   name: string;
   email: string;
-  simulated: boolean;
 };
 
 export type PersonProfile = {

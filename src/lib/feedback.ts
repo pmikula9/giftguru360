@@ -1,4 +1,3 @@
-import type { PersonIdentity } from "../../cursor/identity";
 import { sql } from "./db";
 import {
   extractBrandHint,
@@ -7,7 +6,7 @@ import {
   type FeedbackIdeaInput,
   type FeedbackVote,
 } from "./feedback-signals";
-import { ownerKey } from "./people";
+import { ownerKey, type AccountOwner } from "./people";
 import type { TasteMemorySignal } from "./types";
 
 export type { TasteMemorySignal, FeedbackVote, FeedbackIdeaInput };
@@ -104,10 +103,10 @@ export function signalFromRow(row: IdeaFeedback | IdeaFeedbackRow): TasteMemoryS
 }
 
 export async function listFeedbackForPerson(
-  identity: PersonIdentity,
+  owner: AccountOwner,
   personId: string,
 ): Promise<IdeaFeedback[]> {
-  const { ownerSub, stage } = ownerKey(identity);
+  const { ownerSub, stage } = ownerKey(owner);
   const rows = await sql<IdeaFeedbackRow>(
     `select * from idea_feedback
       where person_id = $1 and owner_sub = $2 and stage = $3
@@ -119,12 +118,12 @@ export async function listFeedbackForPerson(
 }
 
 export async function upsertIdeaFeedback(
-  identity: PersonIdentity,
+  owner: AccountOwner,
   personId: string,
   idea: FeedbackIdeaInput,
   vote: FeedbackVote,
 ): Promise<IdeaFeedback> {
-  const { ownerSub, stage } = ownerKey(identity);
+  const { ownerSub, stage } = ownerKey(owner);
   const signal = signalFromIdea(idea, vote);
   const titleKey = signal.titleKey || feedbackTitleKey(signal.title);
   if (!titleKey) {
@@ -167,11 +166,11 @@ export async function upsertIdeaFeedback(
 }
 
 export async function clearIdeaFeedback(
-  identity: PersonIdentity,
+  owner: AccountOwner,
   personId: string,
   title: string,
 ): Promise<boolean> {
-  const { ownerSub, stage } = ownerKey(identity);
+  const { ownerSub, stage } = ownerKey(owner);
   const titleKey = feedbackTitleKey(title);
   if (!titleKey) return false;
   const rows = await sql<{ id: string }>(

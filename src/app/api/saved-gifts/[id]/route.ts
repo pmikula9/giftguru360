@@ -1,11 +1,11 @@
-import { jsonPrivate, requirePerson } from "@/lib/auth";
+import { jsonPrivate, requireAccount } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { ownerKey, type SavedGiftRow } from "@/lib/people";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function DELETE(request: Request, context: RouteContext) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   const { id } = await context.params;

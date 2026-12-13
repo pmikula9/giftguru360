@@ -6,7 +6,7 @@ import {
 import {
   clientIp,
   jsonPrivate,
-  optionalPerson,
+  optionalAccount,
 } from "@/lib/auth";
 import {
   sanitizeExcludeIdeas,
@@ -69,13 +69,10 @@ function uniqueTitles(...lists: string[][]): string[] {
 }
 
 export async function POST(request: Request) {
-  // Public apps have no Cursor login gate — gift search must work signed-out.
-  // People / saved lists stay behind requirePerson elsewhere.
-  const identity = await optionalPerson(request);
-  const audience = identity ? "signed" : "anon";
-  const rateKey = identity
-    ? `user:${identity.sub}`
-    : `ip:${clientIp(request)}`;
+  // Guests can search. People, saved lists, and remembered thumbs need an account.
+  const account = await optionalAccount(request);
+  const audience = account ? "signed" : "anon";
+  const rateKey = account ? `acct:${account.id}` : `ip:${clientIp(request)}`;
 
   if (!beginGiftSearch(rateKey, audience)) {
     return jsonPrivate(
@@ -129,8 +126,8 @@ export async function POST(request: Request) {
   const allowSampleFallback = body.allowSampleFallback === true;
   const similarTo = parseSimilarTo(body.similarTo);
   const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
-  // Taste memory / person-linked votes only for signed-in owners.
-  const personId = identity ? trimField(body.personId, 80) : "";
+  // Taste memory only when this account owns the linked person.
+  const personId = account ? trimField(body.personId, 80) : "";
   // With a linked person, ignore client session thumbs so Person A's votes
   // never steer Person B (DB taste memory for that personId is enough).
   const sessionFeedback = personId
@@ -161,12 +158,12 @@ export async function POST(request: Request) {
     try {
       await withGiftSearchSpend(spendReservation, async () => {
         let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
-        if (personId && identity) {
+        if (personId && account) {
           // Soft-fail taste memory: a DB blip must not 500 the whole gift search.
           try {
-            const person = await getPersonForOwner(identity, personId);
+            const person = await getPersonForOwner(account, personId);
             if (person) {
-              const rows = await listFeedbackForPerson(identity, personId);
+              const rows = await listFeedbackForPerson(account, personId);
               persistedSignals = rows.map(signalFromRow);
             }
           } catch (error) {

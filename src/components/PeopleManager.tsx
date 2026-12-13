@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PersonForm } from "@/components/PersonForm";
+import { SignInPrompt } from "@/components/SignInPrompt";
 import { SiteHeader } from "@/components/SiteHeader";
 import { personSearchHref } from "@/lib/person-search-query";
 import {
@@ -18,16 +19,36 @@ export function PeopleManager() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<PersonFormValues>(emptyPersonForm());
   const [busy, setBusy] = useState(false);
+  const [needsAuth, setNeedsAuth] = useState(false);
 
   async function loadPeople() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/people", { cache: "no-store" });
+      const meResponse = await fetch("/api/me", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      const me = (await meResponse.json()) as { signedIn?: boolean };
+      if (!me.signedIn) {
+        setNeedsAuth(true);
+        setPeople([]);
+        return;
+      }
+      const response = await fetch("/api/people", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
       const data = (await response.json()) as {
         people?: PersonProfile[];
         error?: string;
       };
+      if (response.status === 401) {
+        setNeedsAuth(true);
+        setPeople([]);
+        return;
+      }
+      setNeedsAuth(false);
       if (!response.ok) {
         setError(data.error || "Couldn’t load people.");
         setPeople([]);
@@ -52,12 +73,17 @@ export function PeopleManager() {
       const response = await fetch("/api/people", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify(form),
       });
       const data = (await response.json()) as {
         person?: PersonProfile;
         error?: string;
       };
+      if (response.status === 401) {
+        setNeedsAuth(true);
+        return;
+      }
       if (!response.ok || !data.person) {
         setError(data.error || "Couldn’t create that person.");
         return;
@@ -83,8 +109,13 @@ export function PeopleManager() {
     try {
       const response = await fetch(`/api/people/${person.id}`, {
         method: "DELETE",
+        credentials: "same-origin",
       });
       const data = (await response.json()) as { error?: string };
+      if (response.status === 401) {
+        setNeedsAuth(true);
+        return;
+      }
       if (!response.ok) {
         setError(data.error || "Couldn’t delete that person.");
         return;
@@ -115,9 +146,18 @@ export function PeopleManager() {
         </h1>
         <p className="rise rise-delay-2 mt-4 max-w-xl text-base leading-relaxed text-text-muted">
           Keep simple profiles — relationship, occasions, interests — and save
-          gift ideas onto each person’s list while you search.
+          gift ideas onto each person’s list. Each account only sees the people
+          it saved.
         </p>
 
+        {loading ? (
+          <p className="mt-8 text-mist">Loading people…</p>
+        ) : needsAuth ? (
+          <div className="rise rise-delay-3 mt-8">
+            <SignInPrompt />
+          </div>
+        ) : (
+          <>
         <div className="rise rise-delay-3 mt-8 flex flex-wrap gap-3">
           <button
             type="button"
@@ -154,9 +194,7 @@ export function PeopleManager() {
         ) : null}
 
         <section className="mt-10" aria-live="polite">
-          {loading ? (
-            <p className="text-mist">Loading people…</p>
-          ) : people.length === 0 ? (
+          {people.length === 0 ? (
             <p className="text-text-muted">
               No profiles yet. Add someone important, then save gift ideas from
               search results onto their list.
@@ -224,10 +262,12 @@ export function PeopleManager() {
             </ul>
           )}
         </section>
+          </>
+        )}
       </main>
 
       <footer className="relative z-10 border-t border-white/10 px-5 py-8 text-center text-sm text-text-muted sm:px-8">
-        GiftGuru360 · profiles stay with your signed-in account
+        GiftGuru360 · profiles stay on your account
       </footer>
     </div>
   );

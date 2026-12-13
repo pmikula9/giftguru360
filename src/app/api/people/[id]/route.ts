@@ -1,4 +1,4 @@
-import { jsonPrivate, requirePerson } from "@/lib/auth";
+import { jsonPrivate, requireAccount } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { listFeedbackForPerson } from "@/lib/feedback";
 import {
@@ -13,7 +13,7 @@ import {
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, context: RouteContext) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   const { id } = await context.params;
@@ -40,7 +40,7 @@ export async function GET(request: Request, context: RouteContext) {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   const { id } = await context.params;
@@ -106,7 +106,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   const { id } = await context.params;

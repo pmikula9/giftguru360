@@ -1,4 +1,4 @@
-import { jsonPrivate, newId, requirePerson } from "@/lib/auth";
+import { jsonPrivate, newId, requireAccount } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import {
   listPeople,
@@ -9,7 +9,7 @@ import {
 } from "@/lib/people";
 
 export async function GET(request: Request) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   try {
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const identity = await requirePerson(request);
+  const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
 
   try {

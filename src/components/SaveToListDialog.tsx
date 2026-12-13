@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useId, useState } from "react";
+import { SignInPrompt } from "@/components/SignInPrompt";
 import type { GiftResultIdea } from "@/lib/types";
 import type { PersonProfile } from "@/lib/profile-types";
 
@@ -29,6 +30,8 @@ export function SaveToListDialog({
   const [newName, setNewName] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const [returnPath, setReturnPath] = useState("/");
 
   // Load people when the dialog opens. Do not re-run when preferredPersonId
   // changes mid-open (Save → onPersonLinked would wipe the success message).
@@ -38,15 +41,39 @@ export function SaveToListDialog({
     setLoading(true);
     setError(null);
     setMessage(null);
+    setNeedsAuth(false);
     setNewName("");
+    setReturnPath(window.location.pathname + window.location.search);
     const preferredAtOpen = preferredPersonId;
     void (async () => {
       try {
-        const response = await fetch("/api/people", { cache: "no-store" });
+        const meResponse = await fetch("/api/me", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        const me = (await meResponse.json()) as { signedIn?: boolean };
+        if (!me.signedIn) {
+          if (!cancelled) {
+            setNeedsAuth(true);
+            setPeople([]);
+          }
+          return;
+        }
+        const response = await fetch("/api/people", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
         const data = (await response.json()) as {
           people?: PersonProfile[];
           error?: string;
         };
+        if (response.status === 401) {
+          if (!cancelled) {
+            setNeedsAuth(true);
+            setPeople([]);
+          }
+          return;
+        }
         if (!response.ok) {
           if (!cancelled) {
             setError(data.error || "Couldn’t load your people.");
@@ -96,12 +123,17 @@ export function SaveToListDialog({
     const response = await fetch("/api/people", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
       body: JSON.stringify({ name }),
     });
     const data = (await response.json()) as {
       person?: PersonProfile;
       error?: string;
     };
+    if (response.status === 401) {
+      setNeedsAuth(true);
+      return null;
+    }
     if (!response.ok || !data.person) {
       setError(data.error || "Couldn’t create that person.");
       return null;
@@ -125,6 +157,7 @@ export function SaveToListDialog({
       const response = await fetch(`/api/people/${targetId}/gifts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({
           title: idea.name,
           imageUrl: idea.imageUrl,
@@ -136,6 +169,10 @@ export function SaveToListDialog({
         }),
       });
       const data = (await response.json()) as { error?: string };
+      if (response.status === 401) {
+        setNeedsAuth(true);
+        return;
+      }
       if (!response.ok) {
         setError(data.error || "Couldn’t save that gift.");
         return;
@@ -170,9 +207,23 @@ export function SaveToListDialog({
           {idea.name}
         </h2>
         <p className="mt-2 text-sm text-text-muted">
-          Pick someone you buy gifts for, or create a new profile.
+          {needsAuth
+            ? "Sign in to keep this idea on someone’s list."
+            : "Pick someone you buy gifts for, or create a new profile."}
         </p>
 
+        {needsAuth ? (
+          <div className="mt-6">
+            <SignInPrompt
+              title="Sign in to save this idea"
+              body="Gift lists stay on your account, and you only see the people you saved. Search stays open without an account."
+              nextPath={returnPath}
+            />
+            <button type="button" className="ghost-btn mt-4" onClick={onClose}>
+              Cancel
+            </button>
+          </div>
+        ) : (
         <form onSubmit={onSubmit} className="mt-6 space-y-4">
           {loading ? (
             <p className="text-sm text-mist">Loading your people…</p>
@@ -253,6 +304,7 @@ export function SaveToListDialog({
             ) : null}
           </div>
         </form>
+        )}
       </div>
     </div>
   );

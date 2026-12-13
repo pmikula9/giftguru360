@@ -1,4 +1,3 @@
-import type { PersonIdentity } from "../../cursor/identity";
 import { sql } from "./db";
 
 export type PersonRow = {
@@ -94,17 +93,21 @@ export function mapGift(row: SavedGiftRow): SavedGift {
   };
 }
 
-export function ownerKey(identity: PersonIdentity): {
+/** App account that owns saved people, gifts, and thumbs. */
+export type AccountOwner = { id: string };
+
+/** Keeps account rows apart from any older Cursor-scoped rows. */
+export const ACCOUNT_STAGE = "account";
+
+export function ownerKey(owner: AccountOwner): {
   ownerSub: string;
   stage: string;
 } {
-  return { ownerSub: identity.sub, stage: identity.stage };
+  return { ownerSub: owner.id, stage: ACCOUNT_STAGE };
 }
 
-export async function listPeople(
-  identity: PersonIdentity,
-): Promise<PersonProfile[]> {
-  const { ownerSub, stage } = ownerKey(identity);
+export async function listPeople(owner: AccountOwner): Promise<PersonProfile[]> {
+  const { ownerSub, stage } = ownerKey(owner);
   const rows = await sql<PersonRow & { gift_count: string | number }>(
     `select p.*,
             (select count(*)::int from saved_gifts g where g.person_id = p.id) as gift_count
@@ -117,10 +120,10 @@ export async function listPeople(
 }
 
 export async function getPersonForOwner(
-  identity: PersonIdentity,
+  owner: AccountOwner,
   personId: string,
 ): Promise<PersonRow | null> {
-  const { ownerSub, stage } = ownerKey(identity);
+  const { ownerSub, stage } = ownerKey(owner);
   const rows = await sql<PersonRow>(
     `select * from people
       where id = $1 and owner_sub = $2 and stage = $3
@@ -131,10 +134,10 @@ export async function getPersonForOwner(
 }
 
 export async function listGiftsForPerson(
-  identity: PersonIdentity,
+  owner: AccountOwner,
   personId: string,
 ): Promise<SavedGift[]> {
-  const { ownerSub, stage } = ownerKey(identity);
+  const { ownerSub, stage } = ownerKey(owner);
   const rows = await sql<SavedGiftRow>(
     `select * from saved_gifts
       where person_id = $1 and owner_sub = $2 and stage = $3
