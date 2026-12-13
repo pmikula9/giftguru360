@@ -38,6 +38,18 @@ export async function requirePerson(
   return identity;
 }
 
+/**
+ * Signed-in person when present; null for public / signed-out visitors.
+ * Use for routes that must work without Cursor login (e.g. gift search).
+ */
+export async function optionalPerson(
+  request: Request,
+): Promise<PersonIdentity | null> {
+  const identity = await getIdentity(request);
+  if (!identity.verified || identity.kind !== "person") return null;
+  return identity;
+}
+
 export async function optionalViewer(
   request: Request,
 ): Promise<ViewerSummary | null> {
@@ -48,6 +60,18 @@ export async function optionalViewer(
     email: identity.email,
     simulated: identity.simulated,
   };
+}
+
+/** Best-effort client IP for anonymous rate limits (public apps). */
+export function clientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first.slice(0, 64);
+  }
+  const real = request.headers.get("x-real-ip")?.trim();
+  if (real) return real.slice(0, 64);
+  return "unknown";
 }
 
 export function newId(): string {

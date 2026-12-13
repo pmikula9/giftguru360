@@ -1,4 +1,8 @@
-import { jsonPrivate, requirePerson } from "@/lib/auth";
+import {
+  clientIp,
+  jsonPrivate,
+  optionalPerson,
+} from "@/lib/auth";
 import {
   sanitizeExcludeIdeas,
   sanitizeTitleList,
@@ -10,7 +14,10 @@ import {
   signalFromRow,
   votesByTitleKey,
 } from "@/lib/feedback";
-import { allowGiftSearch } from "@/lib/gift-rate-limit";
+import {
+  beginGiftSearch,
+  releaseGiftSearch,
+} from "@/lib/gift-rate-limit";
 import { giftProvider } from "@/lib/gift-provider";
 import { streamGiftsNdjson } from "@/lib/gifts-stream";
 import { getPersonForOwner, trimField } from "@/lib/people";
@@ -57,10 +64,15 @@ function uniqueTitles(...lists: string[][]): string[] {
 }
 
 export async function POST(request: Request) {
-  const identity = await requirePerson(request);
-  if (identity instanceof Response) return identity;
+  // Public apps have no Cursor login gate — gift search must work signed-out.
+  // People / saved lists stay behind requirePerson elsewhere.
+  const identity = await optionalPerson(request);
+  const audience = identity ? "signed" : "anon";
+  const rateKey = identity
+    ? `user:${identity.sub}`
+    : `ip:${clientIp(request)}`;
 
-  if (!allowGiftSearch(identity.sub)) {
+  if (!beginGiftSearch(rateKey, audience)) {
     return jsonPrivate(
       {
         error: "You’re searching a little fast — wait a moment and try again.",
@@ -85,6 +97,7 @@ export async function POST(request: Request) {
   try {
     body = (await request.json()) as typeof body;
   } catch {
+    releaseGiftSearch(rateKey);
     return jsonPrivate(
       { error: "Something went wrong finding gifts. Try again." },
       { status: 500 },
@@ -97,7 +110,8 @@ export async function POST(request: Request) {
   const allowSampleFallback = body.allowSampleFallback === true;
   const similarTo = parseSimilarTo(body.similarTo);
   const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
-  const personId = trimField(body.personId, 80);
+  // Taste memory / person-linked votes only for signed-in owners.
+  const personId = identity ? trimField(body.personId, 80) : "";
   // With a linked person, ignore client session thumbs so Person A's votes
   // never steer Person B (DB taste memory for that personId is enough).
   const sessionFeedback = personId
@@ -105,6 +119,7 @@ export async function POST(request: Request) {
     : normalizeSessionSignals(body.sessionFeedback);
 
   if (!similarTo && !query.trim()) {
+    releaseGiftSearch(rateKey);
     return jsonPrivate(
       { error: "Please describe the gift you’re looking for." },
       { status: 400 },
@@ -112,6 +127,7 @@ export async function POST(request: Request) {
   }
 
   if (query.length > 800) {
+    releaseGiftSearch(rateKey);
     return jsonPrivate(
       { error: "Keep your request under 800 characters." },
       { status: 400 },
@@ -121,54 +137,58 @@ export async function POST(request: Request) {
   // Stream NDJSON with immediate first byte + heartbeats so CDN/proxies do not
   // idle-timeout while search+invent+verify run (measured ~61s silent wait).
   return streamGiftsNdjson(async (emit) => {
-    let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
-    if (personId) {
-      // Soft-fail taste memory: a DB blip must not 500 the whole gift search.
-      try {
-        const person = await getPersonForOwner(identity, personId);
-        if (person) {
-          const rows = await listFeedbackForPerson(identity, personId);
-          persistedSignals = rows.map(signalFromRow);
+    try {
+      let persistedSignals = [] as ReturnType<typeof signalFromRow>[];
+      if (personId && identity) {
+        // Soft-fail taste memory: a DB blip must not 500 the whole gift search.
+        try {
+          const person = await getPersonForOwner(identity, personId);
+          if (person) {
+            const rows = await listFeedbackForPerson(identity, personId);
+            persistedSignals = rows.map(signalFromRow);
+          }
+        } catch (error) {
+          console.error("Gift search taste-memory lookup failed", error);
         }
-      } catch (error) {
-        console.error("Gift search taste-memory lookup failed", error);
       }
+
+      const tasteMemory = mergeTasteSignals(persistedSignals, sessionFeedback);
+      const likedTitles = uniqueTitles(
+        sanitizeTitleList(body.likedTitles),
+        tasteMemory.filter((s) => s.vote === "up").map((s) => s.title),
+      );
+      const dislikedTitles = uniqueTitles(
+        sanitizeTitleList(body.dislikedTitles),
+        tasteMemory.filter((s) => s.vote === "down").map((s) => s.title),
+      );
+
+      const feedbackByTitle = votesByTitleKey(tasteMemory);
+      const result = await giftProvider.search(query, {
+        forceResults: forceResults || expand,
+        similarTo,
+        expand,
+        excludeIdeas,
+        dislikedTitles,
+        likedTitles,
+        tasteMemory,
+        allowSampleFallback,
+        onPartial: (partial) => {
+          if (partial.status !== "results" || !partial.ideas.length) return;
+          emit({
+            type: "partial",
+            result: partial,
+            feedbackByTitle,
+          });
+        },
+      });
+
+      emit({
+        type: "result",
+        result,
+        feedbackByTitle,
+      });
+    } finally {
+      releaseGiftSearch(rateKey);
     }
-
-    const tasteMemory = mergeTasteSignals(persistedSignals, sessionFeedback);
-    const likedTitles = uniqueTitles(
-      sanitizeTitleList(body.likedTitles),
-      tasteMemory.filter((s) => s.vote === "up").map((s) => s.title),
-    );
-    const dislikedTitles = uniqueTitles(
-      sanitizeTitleList(body.dislikedTitles),
-      tasteMemory.filter((s) => s.vote === "down").map((s) => s.title),
-    );
-
-    const feedbackByTitle = votesByTitleKey(tasteMemory);
-    const result = await giftProvider.search(query, {
-      forceResults: forceResults || expand,
-      similarTo,
-      expand,
-      excludeIdeas,
-      dislikedTitles,
-      likedTitles,
-      tasteMemory,
-      allowSampleFallback,
-      onPartial: (partial) => {
-        if (partial.status !== "results" || !partial.ideas.length) return;
-        emit({
-          type: "partial",
-          result: partial,
-          feedbackByTitle,
-        });
-      },
-    });
-
-    emit({
-      type: "result",
-      result,
-      feedbackByTitle,
-    });
   });
 }
