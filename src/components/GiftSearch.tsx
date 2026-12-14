@@ -14,6 +14,11 @@ import { storeNameFromUrl } from "@/lib/buy-links";
 import { readGiftsApiResponse } from "@/lib/gifts-stream";
 import { PAGE_SIZE } from "@/lib/pagination";
 import { SEARCH_CLIENT_TIMEOUT_MS } from "@/lib/search-duration";
+import {
+  appendModifier,
+  MAX_MODIFIER_CHARS,
+  sanitizeModifiers,
+} from "@/lib/search-modifiers";
 import type { GiftResultIdea, GiftSearchResult } from "@/lib/types";
 
 const EXAMPLE =
@@ -526,6 +531,9 @@ export function GiftSearch() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GiftSearchResult | null>(null);
   const [baseQuery, setBaseQuery] = useState("");
+  /** Accumulated steers from the results footer — never replace baseQuery. */
+  const [modifiers, setModifiers] = useState<string[]>([]);
+  const [modifierDraft, setModifierDraft] = useState("");
   const [page, setPage] = useState(1);
   const [saveIdea, setSaveIdea] = useState<GiftResultIdea | null>(null);
   const [preferredPersonId, setPreferredPersonId] = useState("");
@@ -546,6 +554,9 @@ export function GiftSearch() {
   sessionSignalsRef.current = sessionSignals;
   const preferredPersonIdRef = useRef(preferredPersonId);
   preferredPersonIdRef.current = preferredPersonId;
+  const modifiersRef = useRef(modifiers);
+  modifiersRef.current = modifiers;
+  const modifierInputId = useId();
 
   const likedTitles = sessionSignals
     .filter((s) => s.vote === "up")
@@ -569,12 +580,23 @@ export function GiftSearch() {
       allowSampleFallback?: boolean;
       /** Replace session thumbs when switching to a different saved person. */
       resetTasteMemory?: boolean;
+      /** Override accumulated steers for this request (default: current list). */
+      modifiers?: string[];
+      /** Drop steers — used on a fresh typed search or person switch. */
+      clearModifiers?: boolean;
     },
   ) {
     const trimmed = nextQuery.trim();
     const similarTo = options?.similarTo;
     const linkedPersonId =
       options?.personId ?? preferredPersonIdRef.current ?? "";
+    const nextModifiers = options?.clearModifiers
+      ? []
+      : sanitizeModifiers(
+          options?.modifiers !== undefined
+            ? options.modifiers
+            : modifiersRef.current,
+        );
 
     if (!similarTo && !trimmed) {
       setError("Tell me a little about who you’re shopping for.");
@@ -594,6 +616,12 @@ export function GiftSearch() {
       linkedPersonId !== preferredPersonIdRef.current
     ) {
       clearTasteUiForPersonSwitch();
+    }
+
+    if (options?.clearModifiers || options?.modifiers !== undefined) {
+      setModifiers(nextModifiers);
+      modifiersRef.current = nextModifiers;
+      if (options?.clearModifiers) setModifierDraft("");
     }
 
     setLoading(true);
@@ -637,10 +665,13 @@ export function GiftSearch() {
         },
         signal: controller.signal,
         body: JSON.stringify({
+          // Always send the base brief — modifiers ride separately so the
+          // person profile / original search context is never overwritten.
           query: trimmed || similarTo?.name || "",
           forceResults: options?.forceResults === true,
           allowSampleFallback: sampleOptIn,
           personId: linkedPersonId || undefined,
+          modifiers: nextModifiers.length ? nextModifiers : undefined,
           sessionFeedback: linkedPersonId
             ? undefined
             : sessionSignalsRef.current,
@@ -802,10 +833,11 @@ export function GiftSearch() {
       void runSearchRef.current(q, {
         personId: person,
         resetTasteMemory: true,
+        clearModifiers: true,
       });
       return;
     }
-    void runSearchRef.current(q);
+    void runSearchRef.current(q, { clearModifiers: true });
   }, [searchParams]);
 
   function findSimilar(idea: GiftResultIdea) {
@@ -856,6 +888,9 @@ export function GiftSearch() {
           excludeIdeas,
           dislikedTitles,
           likedTitles,
+          modifiers: modifiersRef.current.length
+            ? modifiersRef.current
+            : undefined,
           personId: linkedPersonId || undefined,
           sessionFeedback: linkedPersonId
             ? undefined
@@ -1051,7 +1086,59 @@ export function GiftSearch() {
     }
     setPreferredPersonId("");
     preferredPersonIdRef.current = "";
-    void runSearch(query);
+    void runSearch(query, { clearModifiers: true });
+  }
+
+  function onModifierSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const draft = modifierDraft.trim();
+    if (!draft) {
+      setError("Add a steer like “more sports” or “more coffee things”.");
+      return;
+    }
+    const searchQuery = (baseQuery || query).trim();
+    if (!searchQuery) {
+      setError("Tell me a little about who you’re shopping for.");
+      return;
+    }
+    const next = appendModifier(modifiersRef.current, draft);
+    setModifierDraft("");
+    // Re-search with the same base brief + accumulated steers (not expand).
+    void runSearch(searchQuery, {
+      forceResults: true,
+      modifiers: next,
+      personId: preferredPersonIdRef.current || undefined,
+    });
+  }
+
+  function removeModifier(index: number) {
+    const next = modifiers.filter((_, i) => i !== index);
+    const searchQuery = (baseQuery || query).trim();
+    if (!searchQuery) {
+      setModifiers(next);
+      modifiersRef.current = next;
+      return;
+    }
+    void runSearch(searchQuery, {
+      forceResults: true,
+      modifiers: next,
+      personId: preferredPersonIdRef.current || undefined,
+    });
+  }
+
+  function clearAllModifiers() {
+    const searchQuery = (baseQuery || query).trim();
+    if (!searchQuery) {
+      setModifiers([]);
+      modifiersRef.current = [];
+      setModifierDraft("");
+      return;
+    }
+    void runSearch(searchQuery, {
+      forceResults: true,
+      clearModifiers: true,
+      personId: preferredPersonIdRef.current || undefined,
+    });
   }
 
   function onClarifySubmit(event: FormEvent<HTMLFormElement>) {
@@ -1062,7 +1149,7 @@ export function GiftSearch() {
       return;
     }
     setQuery(richer);
-    void runSearch(richer);
+    void runSearch(richer, { clearModifiers: true });
   }
 
   const clarifying =
@@ -1413,7 +1500,8 @@ export function GiftSearch() {
                   result.parsed.budgetMax ||
                   result.parsed.likes.length > 0 ||
                   (result.parsed.avoidances &&
-                    result.parsed.avoidances.length > 0)) && (
+                    result.parsed.avoidances.length > 0) ||
+                  modifiers.length > 0) && (
                   <p className="fade mt-5 text-sm text-mist">
                     Heard:{" "}
                     {[
@@ -1427,6 +1515,9 @@ export function GiftSearch() {
                         : null,
                       result.parsed.avoidances?.length
                         ? `avoid ${result.parsed.avoidances.slice(0, 3).join(", ")}`
+                        : null,
+                      modifiers.length
+                        ? `steer ${modifiers.slice(0, 4).join("; ")}`
                         : null,
                     ]
                       .filter(Boolean)
@@ -1685,6 +1776,84 @@ export function GiftSearch() {
                   <p className="fade mt-4 text-center text-sm text-mist" aria-live="polite">
                     Expanding the search for fresh ideas…
                   </p>
+                ) : null}
+
+                {totalIdeas > 0 ? (
+                  <div className="modifier-box fade mt-10">
+                    <p className="text-sm tracking-[0.14em] text-champagne uppercase">
+                      Steer these results
+                    </p>
+                    <h3 className="mt-2 font-[family-name:var(--font-fraunces)] text-xl text-foam sm:text-2xl">
+                      Want more of a certain vibe?
+                    </h3>
+                    <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-muted">
+                      Add a short steer like “more things related to Sports” or
+                      “more coffee things”. We’ll keep the person profile and
+                      original search, and lean the next list toward what you
+                      type.
+                    </p>
+
+                    {modifiers.length > 0 ? (
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        {modifiers.map((mod, index) => (
+                          <button
+                            key={`${index}-${mod}`}
+                            type="button"
+                            className="modifier-chip"
+                            disabled={busy}
+                            onClick={() => removeModifier(index)}
+                            aria-label={`Remove steer: ${mod}`}
+                            title="Remove this steer"
+                          >
+                            <span>{mod}</span>
+                            <span aria-hidden="true">×</span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="text-sm font-medium text-mist underline decoration-champagne/50 underline-offset-4 hover:text-champagne"
+                          disabled={busy}
+                          onClick={() => clearAllModifiers()}
+                        >
+                          Clear steers
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <form
+                      onSubmit={onModifierSubmit}
+                      className="search-shell mt-5 rounded-[1.4rem] p-3 sm:p-4"
+                    >
+                      <label htmlFor={modifierInputId} className="sr-only">
+                        Steer toward more of
+                      </label>
+                      <textarea
+                        id={modifierInputId}
+                        name="modifier"
+                        rows={2}
+                        maxLength={MAX_MODIFIER_CHARS}
+                        value={modifierDraft}
+                        onChange={(event) =>
+                          setModifierDraft(event.target.value)
+                        }
+                        placeholder='Example: more things related to Sports'
+                        className="w-full resize-none bg-transparent px-3 py-2 text-base leading-relaxed text-foam outline-none placeholder:text-text-muted/70 sm:text-[1.05rem]"
+                      />
+                      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs text-text-muted">
+                          Steers stack — each one adds on without forgetting the
+                          brief above.
+                        </p>
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="cta-btn inline-flex h-12 items-center justify-center rounded-xl px-7 text-base"
+                        >
+                          {loading ? "Updating…" : "Apply steer"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
                 ) : null}
 
                 {!totalIdeas ? (

@@ -624,6 +624,56 @@ body {
   outline-offset: 3px;
 }
 
+.modifier-box {
+  padding: 1.25rem 1.15rem 1.35rem;
+  border-radius: 1.25rem;
+  border: 1px solid rgba(212, 176, 122, 0.22);
+  background: linear-gradient(
+    160deg,
+    rgba(20, 48, 40, 0.55),
+    rgba(8, 22, 17, 0.4)
+  );
+}
+
+.modifier-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 100%;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.65rem;
+  border: 1px solid rgba(242, 246, 243, 0.18);
+  background: rgba(8, 22, 17, 0.65);
+  color: var(--foam);
+  font-size: 0.875rem;
+  line-height: 1.25;
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease,
+    color 0.2s ease;
+}
+
+.modifier-chip span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modifier-chip:hover:not(:disabled) {
+  border-color: rgba(212, 176, 122, 0.55);
+  color: var(--champagne);
+}
+
+.modifier-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.modifier-chip:focus-visible {
+  outline: 2px solid var(--champagne);
+  outline-offset: 2px;
+}
+
 @media (min-width: 640px) {
   .product-thumb {
     width: 5rem;
