@@ -26,6 +26,7 @@ import {
 import { giftProvider } from "@/lib/gift-provider";
 import { streamGiftsNdjson } from "@/lib/gifts-stream";
 import { getPersonForOwner, trimField } from "@/lib/people";
+import { sanitizeModifiers } from "@/lib/search-modifiers";
 import type { SimilarGiftSeed } from "@/lib/types";
 
 /**
@@ -105,6 +106,8 @@ export async function POST(request: Request) {
     excludeIdeas?: unknown;
     dislikedTitles?: unknown;
     likedTitles?: unknown;
+    /** Accumulated steers; merged onto base query without replacing it. */
+    modifiers?: unknown;
     personId?: unknown;
     sessionFeedback?: unknown;
     allowSampleFallback?: unknown;
@@ -126,6 +129,8 @@ export async function POST(request: Request) {
   const allowSampleFallback = body.allowSampleFallback === true;
   const similarTo = parseSimilarTo(body.similarTo);
   const excludeIdeas = expand ? sanitizeExcludeIdeas(body.excludeIdeas) : [];
+  // Steers from the results footer — keep separate from the base brief.
+  const modifiers = sanitizeModifiers(body.modifiers);
   // Taste memory only when this account owns the linked person.
   const personId = account ? trimField(body.personId, 80) : "";
   // With a linked person, ignore client session thumbs so Person A's votes
@@ -143,6 +148,7 @@ export async function POST(request: Request) {
     );
   }
 
+  // Length check is on the base brief only — modifiers attach server-side.
   if (query.length > 800) {
     await releaseGiftSearchSpend(spendReservation);
     releaseGiftSearch(rateKey);
@@ -189,6 +195,7 @@ export async function POST(request: Request) {
           excludeIdeas,
           dislikedTitles,
           likedTitles,
+          modifiers,
           tasteMemory,
           allowSampleFallback,
           onPartial: (partial) => {

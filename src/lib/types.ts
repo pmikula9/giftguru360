@@ -141,6 +141,11 @@ export type GiftSearchOptions = {
   /** Titles the shopper liked — gently prefer more like these when present. */
   likedTitles?: string[];
   /**
+   * Accumulated result-list steers (“more sports”, “more coffee”).
+   * Applied on top of the base query / person profile — never replace it.
+   */
+  modifiers?: string[];
+  /**
    * Likes / dislikes for this person (persisted + same-session).
    * Steers Grok prompts and light ranking; Find similar respects strong dislikes.
    */

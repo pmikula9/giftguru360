@@ -33,6 +33,11 @@ import {
   resolveGenreSignature,
 } from "./similar";
 import {
+  formatModifiersForPrompt,
+  mergeSearchQuery,
+  sanitizeModifiers,
+} from "./search-modifiers";
+import {
   ambiguousTasteQuestions,
   buildClarifyingQuestions,
   clarificationNote,
@@ -693,13 +698,23 @@ function buildPrimaryUserPrompt(
   brief: PersonalizationBrief,
   forceResults: boolean,
   tasteMemory?: TasteMemorySignal[],
+  modifiers?: string[],
 ): string {
+  const steerBlock = formatModifiersForPrompt(modifiers ?? []);
   return appendTasteMemory(
-    `Gift request: ${query}\nParsed hints: ${JSON.stringify(parsed)}\n${formatBriefForPrompt(
-      brief,
-    )}\n${formatAnglesForPrompt(parsed, brief)}\nLocal specificity hint: ${
-      isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
-    }\nforceResults: ${forceResults}`,
+    [
+      `Gift request: ${query}`,
+      `Parsed hints: ${JSON.stringify(parsed)}`,
+      formatBriefForPrompt(brief),
+      formatAnglesForPrompt(parsed, brief),
+      `Local specificity hint: ${
+        isQuerySpecificEnough(parsed) ? "likely_specific" : "likely_generic"
+      }`,
+      `forceResults: ${forceResults}`,
+      steerBlock,
+    ]
+      .filter(Boolean)
+      .join("\n"),
     tasteMemory,
   );
 }
@@ -733,15 +748,17 @@ function buildExpandUserPrompt(
   likedTitles: string[],
   batchSize: number,
   similarTo?: SimilarGiftSeed | null,
+  modifiers?: string[],
 ): string {
   const lines = [
     `Gift request: ${query}`,
     `Parsed hints: ${JSON.stringify(parsed)}`,
     formatBriefForPrompt(brief),
     formatAnglesForPrompt(parsed, brief),
+    formatModifiersForPrompt(modifiers ?? []),
     `CONTINUATION: invent about ${batchSize} NEW ideas the shopper has not seen yet.`,
     `Already shown titles (do not repeat or near-duplicate): ${JSON.stringify(excludeTitles)}`,
-  ];
+  ].filter(Boolean);
   if (dislikedTitles.length) {
     lines.push(
       `Disliked titles (steer away; shopper feedback): ${JSON.stringify(dislikedTitles)}`,
@@ -814,6 +831,7 @@ async function inventGapIdeas(
   tasteMemory: TasteMemorySignal[],
   excludeTitles: string[],
   timeoutMs: number = INVENT_TIMEOUT_MS,
+  modifiers?: string[],
 ): Promise<GiftResultIdea[]> {
   if (gapCount <= 0) return [];
   const budget = Math.max(timeoutMs, MIN_INVENT_TIMEOUT_MS);
@@ -832,7 +850,7 @@ async function inventGapIdeas(
     "Do not ask clarifying questions. Leave clarifyingQuestions empty.",
   ].join("\n");
   const user = [
-    buildPrimaryUserPrompt(query, parsed, brief, true, tasteMemory),
+    buildPrimaryUserPrompt(query, parsed, brief, true, tasteMemory, modifiers),
     excludeTitles.length
       ? `Already have these titles from search (do not repeat or near-duplicate): ${JSON.stringify(excludeTitles)}`
       : "",
@@ -858,6 +876,7 @@ async function inventGapIdeasOutcome(
   tasteMemory: TasteMemorySignal[],
   excludeTitles: string[],
   timeoutMs: number = INVENT_TIMEOUT_MS,
+  modifiers?: string[],
 ): Promise<InventOutcome> {
   try {
     const ideas = await inventGapIdeas(
@@ -869,6 +888,7 @@ async function inventGapIdeasOutcome(
       tasteMemory,
       excludeTitles,
       timeoutMs,
+      modifiers,
     );
     return { ideas, timedOut: false };
   } catch (error) {
@@ -919,6 +939,7 @@ async function expandWithAi(
         likedTitles,
         batchSize,
         similarTo,
+        options.modifiers,
       ),
     );
     if (!json) return { type: "fail", reason: "ai_empty" };
@@ -983,6 +1004,7 @@ async function searchWithAi(
   const forceResults = options?.forceResults === true;
   const similarTo = normalizeSeed(options?.similarTo);
   const tasteMemory = options?.tasteMemory ?? [];
+  const modifiers = sanitizeModifiers(options?.modifiers);
   const shapeOpts = { tasteMemory, forSimilar: Boolean(similarTo) };
 
   try {
@@ -1014,13 +1036,18 @@ async function searchWithAi(
             config,
             buildSimilarSystemPrompt(similarTo),
             appendTasteMemory(
-              `Find gifts similar to this selected idea (but not the same item).\n${buildSimilarSeedBrief(
-                similarTo,
-              )}\nSeed JSON: ${JSON.stringify(
-                similarTo,
-              )}\nOriginal gift request context: ${query || "(none)"}\nParsed hints: ${JSON.stringify(
-                parsed,
-              )}\n${formatBriefForPrompt(brief)}\n${formatAnglesForPrompt(parsed, brief)}`,
+              [
+                `Find gifts similar to this selected idea (but not the same item).`,
+                buildSimilarSeedBrief(similarTo),
+                `Seed JSON: ${JSON.stringify(similarTo)}`,
+                `Original gift request context: ${query || "(none)"}`,
+                `Parsed hints: ${JSON.stringify(parsed)}`,
+                formatBriefForPrompt(brief),
+                formatAnglesForPrompt(parsed, brief),
+                formatModifiersForPrompt(modifiers),
+              ]
+                .filter(Boolean)
+                .join("\n"),
               tasteMemory,
               { forSimilar: true },
             ),
@@ -1157,7 +1184,14 @@ async function searchWithAi(
       const json = await callGrokChat(
         config,
         buildPrimarySystemPrompt(false),
-        buildPrimaryUserPrompt(query, parsed, brief, false, tasteMemory),
+        buildPrimaryUserPrompt(
+          query,
+          parsed,
+          brief,
+          false,
+          tasteMemory,
+          modifiers,
+        ),
       );
       if (!json) return { type: "fail", reason: "ai_empty" };
 
@@ -1225,6 +1259,7 @@ async function searchWithAi(
       tasteMemory,
       [],
       INVENT_TIMEOUT_MS,
+      modifiers,
     );
 
     let searched: GiftResultIdea[] = [];
@@ -1321,6 +1356,7 @@ async function searchWithAi(
           tasteMemory,
           [],
           lastChanceBudget,
+          modifiers,
         );
         invented = lastChance.ideas;
         lastChanceTimedOut = lastChance.timedOut;
@@ -1488,8 +1524,14 @@ async function searchSample(
 export const giftProvider: GiftSearchProvider = {
   async search(query: string, options?: GiftSearchOptions): Promise<GiftSearchResult> {
     const similarTo = normalizeSeed(options?.similarTo);
-    const trimmed = query.trim();
+    const modifiers = sanitizeModifiers(options?.modifiers);
+    const trimmedBase = query.trim();
+    // Steers accumulate on the base brief / person profile — never replace it.
+    const trimmed = mergeSearchQuery(trimmedBase, modifiers);
     const expanding = options?.expand === true;
+    const searchOptions: GiftSearchOptions | undefined = modifiers.length
+      ? { ...options, modifiers }
+      : options;
 
     if (similarTo) {
       // Similar search always returns ideas or an honest AI failure
@@ -1498,7 +1540,7 @@ export const giftProvider: GiftSearchProvider = {
       return await resolveAiOrSample(
         contextQuery,
         {
-          ...options,
+          ...searchOptions,
           similarTo,
           forceResults: true,
         },
@@ -1532,8 +1574,9 @@ export const giftProvider: GiftSearchProvider = {
 
     // Ambiguous tastes (e.g. china = porcelain vs travel) get a quick clarify
     // even when the rest of the brief is rich — before invent runs.
+    // Evaluate ambiguity on the base brief so steers don't fake specificity.
     if (!expanding && !options?.forceResults) {
-      const parsedEarly = parseGiftQuery(trimmed);
+      const parsedEarly = parseGiftQuery(trimmedBase || trimmed);
       const ambiguous = ambiguousTasteQuestions(parsedEarly);
       if (ambiguous.length > 0) {
         const extras = isQuerySpecificEnough(parsedEarly)
@@ -1553,10 +1596,10 @@ export const giftProvider: GiftSearchProvider = {
     }
 
     // Expand never asks clarifying questions — force results on every path.
-    const searchOptions: GiftSearchOptions | undefined = expanding
-      ? { ...options, forceResults: true, expand: true }
-      : options;
+    const forcedOptions: GiftSearchOptions | undefined = expanding
+      ? { ...searchOptions, forceResults: true, expand: true }
+      : searchOptions;
 
-    return await resolveAiOrSample(trimmed, searchOptions);
+    return await resolveAiOrSample(trimmed, forcedOptions);
   },
 };
