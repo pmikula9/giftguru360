@@ -70,6 +70,20 @@ export function normalizeGenreCategory(category: string | undefined): string {
   if (raw.includes("tech") || raw.includes("gadget") || raw.includes("electronic")) {
     return "tech";
   }
+  // China / porcelain / dinnerware must share one aisle. Invent often labels
+  // "Dinnerware" while search-first returns "China" / "Porcelain" — treating
+  // those as different genres wiped shoppable PDPs from Find similar.
+  if (
+    raw.includes("china") ||
+    raw.includes("porcelain") ||
+    raw.includes("dinnerware") ||
+    raw.includes("tableware") ||
+    raw.includes("crockery") ||
+    raw.includes("stoneware") ||
+    raw.includes("earthenware")
+  ) {
+    return "home";
+  }
   if (raw.includes("kitchen") || raw.includes("cook")) return "kitchen";
   if (raw.includes("home") || raw.includes("decor")) return "home";
   if (raw.includes("sport") || raw.includes("fitness") || raw.includes("outdoor")) {
@@ -127,7 +141,20 @@ const PRODUCT_TYPE_HINTS: Array<{ type: string; patterns: RegExp[] }> = [
   },
   {
     type: "china",
-    patterns: [/\bchina\b/i, /\bporcelain\b/i, /\bdinner\s*plates?\b/i, /\btea\s*sets?\b/i],
+    patterns: [
+      /\bchina\b/i,
+      /\bporcelain\b/i,
+      /\bdinnerware\b/i,
+      /\btableware\b/i,
+      /\bcrockery\b/i,
+      /\bstoneware\b/i,
+      /\bearthenware\b/i,
+      /\bdinner\s*plates?\b/i,
+      /\btea\s*sets?\b/i,
+      /\bserving\s*(dish|dishes|bowl|bowls|platter|platters|tray|trays)\b/i,
+      /\bsoup\s*plates?\b/i,
+      /\bsalad\s*plates?\b/i,
+    ],
   },
   {
     type: "headphones",

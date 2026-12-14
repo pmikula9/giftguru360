@@ -47,7 +47,10 @@ import type {
   SimilarGiftSeed,
   TasteMemorySignal,
 } from "./types";
-import { verifyFirstPageProducts } from "./verify-products";
+import {
+  prioritizeVerifiedOnFirstPage,
+  verifyFirstPageProducts,
+} from "./verify-products";
 
 /**
  * Pluggable gift search.
@@ -265,23 +268,34 @@ async function withFirstPageVerify(
   const leading = result.ideas.slice(0, PAGE_SIZE);
   const missingBuy = leading.filter((idea) => !idea.url);
   // First page already shoppable, or nothing left to look up.
-  if (!missingBuy.length) return result;
-  // Show ideas immediately while Buy lookup runs — prefer ideas over silence.
+  if (!missingBuy.length) {
+    return {
+      ...result,
+      ideas: prioritizeVerifiedOnFirstPage(result.ideas, PAGE_SIZE),
+    };
+  }
+  // Show ideas immediately while Buy lookup runs — Buy-first so Find similar
+  // (and primary) do not flash a full page of “Look up this idea” when search
+  // already found product pages.
+  const early: GiftSearchResult = {
+    ...result,
+    ideas: prioritizeVerifiedOnFirstPage(result.ideas, PAGE_SIZE),
+  };
   try {
-    options?.onPartial?.(result);
+    options?.onPartial?.(early);
   } catch (error) {
     console.error("Gift search onPartial error", error);
   }
   // Soft-fail open: verify attaches Buy only on strict title matches and
   // never drops ideas. When budget is tight, skip so ideas still return.
   try {
-    const ideas = await verifyFirstPageProducts(result.ideas, {
+    const ideas = await verifyFirstPageProducts(early.ideas, {
       budgetMs: options?.budgetMs,
     });
-    return { ...result, ideas };
+    return { ...early, ideas };
   } catch (error) {
     console.error("First-page PDP verify error", error);
-    return result;
+    return early;
   }
 }
 
