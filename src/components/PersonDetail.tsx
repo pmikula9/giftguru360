@@ -8,6 +8,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { personSearchHref } from "@/lib/person-search-query";
 import {
   emptyPersonForm,
+  personFormFromProfile,
   type IdeaFeedbackSummary,
   type PersonFormValues,
   type PersonProfile,
@@ -96,13 +97,7 @@ export function PersonDetail({ personId }: { personId: string }) {
       setPerson(data.person);
       setGifts(data.gifts ?? []);
       setFeedback(data.feedback ?? []);
-      setForm({
-        name: data.person.name,
-        relationship: data.person.relationship,
-        notes: data.person.notes,
-        occasions: data.person.occasions,
-        interests: data.person.interests,
-      });
+      setForm(personFormFromProfile(data.person));
     } catch {
       setError("Network hiccup — please try again.");
     } finally {
@@ -229,8 +224,32 @@ export function PersonDetail({ personId }: { personId: string }) {
               </Link>
             </div>
 
-            {(person.occasions || person.interests || person.notes) && !editing ? (
-              <dl className="fade mt-8 space-y-3 text-sm">
+            {(person.birthday ||
+              person.budgetRange ||
+              person.occasions ||
+              person.interests ||
+              person.hobbies ||
+              person.dislikes ||
+              person.sizes ||
+              person.notes) &&
+            !editing ? (
+              <dl className="fade mt-8 grid gap-3 text-sm sm:grid-cols-2">
+                {person.birthday ? (
+                  <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Birthday
+                    </dt>
+                    <dd className="mt-1 text-foam">{person.birthday}</dd>
+                  </div>
+                ) : null}
+                {person.budgetRange ? (
+                  <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Price range
+                    </dt>
+                    <dd className="mt-1 text-foam">{person.budgetRange}</dd>
+                  </div>
+                ) : null}
                 {person.occasions ? (
                   <div>
                     <dt className="text-xs tracking-[0.12em] text-sage uppercase">
@@ -242,13 +261,37 @@ export function PersonDetail({ personId }: { personId: string }) {
                 {person.interests ? (
                   <div>
                     <dt className="text-xs tracking-[0.12em] text-sage uppercase">
-                      Interests
+                      Likes
                     </dt>
                     <dd className="mt-1 text-foam">{person.interests}</dd>
                   </div>
                 ) : null}
-                {person.notes ? (
+                {person.hobbies ? (
                   <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Hobbies
+                    </dt>
+                    <dd className="mt-1 text-foam">{person.hobbies}</dd>
+                  </div>
+                ) : null}
+                {person.dislikes ? (
+                  <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Avoid
+                    </dt>
+                    <dd className="mt-1 text-foam">{person.dislikes}</dd>
+                  </div>
+                ) : null}
+                {person.sizes ? (
+                  <div>
+                    <dt className="text-xs tracking-[0.12em] text-sage uppercase">
+                      Sizes
+                    </dt>
+                    <dd className="mt-1 text-foam">{person.sizes}</dd>
+                  </div>
+                ) : null}
+                {person.notes ? (
+                  <div className="sm:col-span-2">
                     <dt className="text-xs tracking-[0.12em] text-sage uppercase">
                       Notes
                     </dt>
