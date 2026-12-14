@@ -9,6 +9,11 @@ export type PersonRow = {
   notes: string;
   occasions: string;
   interests: string;
+  birthday: string;
+  budget_range: string;
+  dislikes: string;
+  sizes: string;
+  hobbies: string;
   created_at: string | Date;
   updated_at: string | Date;
 };
@@ -35,6 +40,11 @@ export type PersonProfile = {
   notes: string;
   occasions: string;
   interests: string;
+  birthday: string;
+  budgetRange: string;
+  dislikes: string;
+  sizes: string;
+  hobbies: string;
   createdAt: string;
   updatedAt: string;
   giftCount?: number;
@@ -58,6 +68,10 @@ function toIso(value: string | Date): string {
   return new Date(value).toISOString();
 }
 
+function textCol(value: string | null | undefined): string {
+  return typeof value === "string" ? value : "";
+}
+
 export function mapPerson(
   row: PersonRow,
   giftCount?: number,
@@ -69,6 +83,11 @@ export function mapPerson(
     notes: row.notes,
     occasions: row.occasions,
     interests: row.interests,
+    birthday: textCol(row.birthday),
+    budgetRange: textCol(row.budget_range),
+    dislikes: textCol(row.dislikes),
+    sizes: textCol(row.sizes),
+    hobbies: textCol(row.hobbies),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
     ...(giftCount !== undefined ? { giftCount } : {}),

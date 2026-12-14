@@ -145,9 +145,8 @@ export function PeopleManager() {
           People you buy gifts for
         </h1>
         <p className="rise rise-delay-2 mt-4 max-w-xl text-base leading-relaxed text-text-muted">
-          Keep simple profiles — relationship, occasions, interests — and save
-          gift ideas onto each person’s list. Each account only sees the people
-          it saved.
+          Save birthday, budget, likes, and a few specifics — then Find gifts
+          from that profile. Each account only sees the people it saved.
         </p>
 
         {loading ? (
@@ -229,9 +228,15 @@ export function PeopleManager() {
                           .filter(Boolean)
                           .join(" · ") || "No details yet"}
                       </p>
-                      {person.interests ? (
+                      {person.interests || person.budgetRange || person.birthday ? (
                         <p className="mt-2 text-sm text-text-muted">
-                          Likes: {person.interests}
+                          {[
+                            person.birthday ? `Birthday ${person.birthday}` : null,
+                            person.budgetRange || null,
+                            person.interests ? `Likes ${person.interests}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </p>
                       ) : null}
                     </div>

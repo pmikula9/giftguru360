@@ -12,6 +12,16 @@ import {
 
 type RouteContext = { params: Promise<{ id: string }> };
 
+function fieldOrExisting(
+  body: Record<string, unknown>,
+  key: string,
+  existing: string,
+  max: number,
+): string {
+  if (body[key] === undefined) return existing;
+  return trimField(body[key], max);
+}
+
 export async function GET(request: Request, context: RouteContext) {
   const identity = await requireAccount(request);
   if (identity instanceof Response) return identity;
@@ -57,20 +67,50 @@ export async function PATCH(request: Request, context: RouteContext) {
       return jsonPrivate({ error: "Name is required." }, { status: 400 });
     }
 
-    const relationship =
-      body.relationship !== undefined
-        ? trimField(body.relationship, 80)
-        : existing.relationship;
-    const notes =
-      body.notes !== undefined ? trimField(body.notes, 2000) : existing.notes;
-    const occasions =
-      body.occasions !== undefined
-        ? trimField(body.occasions, 400)
-        : existing.occasions;
-    const interests =
-      body.interests !== undefined
-        ? trimField(body.interests, 800)
-        : existing.interests;
+    const relationship = fieldOrExisting(
+      body,
+      "relationship",
+      existing.relationship,
+      80,
+    );
+    const notes = fieldOrExisting(body, "notes", existing.notes, 2000);
+    const occasions = fieldOrExisting(
+      body,
+      "occasions",
+      existing.occasions,
+      400,
+    );
+    const interests = fieldOrExisting(
+      body,
+      "interests",
+      existing.interests,
+      800,
+    );
+    const birthday = fieldOrExisting(
+      body,
+      "birthday",
+      textCol(existing.birthday),
+      120,
+    );
+    const budgetRange = fieldOrExisting(
+      body,
+      "budgetRange",
+      textCol(existing.budget_range),
+      80,
+    );
+    const dislikes = fieldOrExisting(
+      body,
+      "dislikes",
+      textCol(existing.dislikes),
+      800,
+    );
+    const sizes = fieldOrExisting(body, "sizes", textCol(existing.sizes), 400);
+    const hobbies = fieldOrExisting(
+      body,
+      "hobbies",
+      textCol(existing.hobbies),
+      800,
+    );
 
     const { ownerSub, stage } = ownerKey(identity);
     const rows = await sql<PersonRow>(
@@ -80,8 +120,13 @@ export async function PATCH(request: Request, context: RouteContext) {
               notes = $3,
               occasions = $4,
               interests = $5,
+              birthday = $6,
+              budget_range = $7,
+              dislikes = $8,
+              sizes = $9,
+              hobbies = $10,
               updated_at = now()
-        where id = $6 and owner_sub = $7 and stage = $8
+        where id = $11 and owner_sub = $12 and stage = $13
         returning *`,
       [
         name,
@@ -89,6 +134,11 @@ export async function PATCH(request: Request, context: RouteContext) {
         notes,
         occasions,
         interests,
+        birthday,
+        budgetRange,
+        dislikes,
+        sizes,
+        hobbies,
         id,
         ownerSub,
         stage,
@@ -103,6 +153,10 @@ export async function PATCH(request: Request, context: RouteContext) {
       { status: 500 },
     );
   }
+}
+
+function textCol(value: string | null | undefined): string {
+  return typeof value === "string" ? value : "";
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
